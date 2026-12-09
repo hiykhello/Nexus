@@ -444,7 +444,7 @@ public struct ConnectionsView: View {
             .bentoCard(padding: 20, cornerRadius: NexusCornerRadius.bento)
         } else {
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(aggregates.filtered) { conn in
                         ConnectionRowCard(
                             conn: conn,
@@ -463,10 +463,9 @@ public struct ConnectionsView: View {
                         }
                     }
                 }
-                .padding(.vertical, 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .bentoCard(padding: 12, cornerRadius: NexusCornerRadius.bento)
+            .bentoCard(padding: 0, cornerRadius: NexusCornerRadius.bento)
         }
     }
 }

@@ -29,45 +29,49 @@ internal enum LogSeverityFormatting {
     }
 }
 
-/// Concentric `12pt` tonal log row card inside the `16pt` log container,
-/// with capsule `ERR`/`WRN`/`INF`/`DBG`/`TRC` severity badge and zero left edge vertical bars.
+/// V2 high-density borderless structured monospace console row with a subtle `2pt` left semantic accent bar
+/// and hairline bottom divider.
 internal struct LogRowCard: View {
     let entry: LogRingEntry
     @State private var copied = false
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.nexusTheme) private var theme
 
-    private var isErrorSeverity: Bool {
-        let lower = entry.level.lowercased()
-        return lower == "error" || lower == "fatal"
-    }
+    private var severityLower: String { entry.level.lowercased() }
+    private var isErrorSeverity: Bool { severityLower == "error" || severityLower == "fatal" }
+    private var isWarnSeverity: Bool { severityLower == "warn" || severityLower == "warning" }
+    private var isInfoSeverity: Bool { severityLower == "info" }
 
     var body: some View {
         let tint = theme.logLevelColor(entry.level)
         let badge = LogSeverityFormatting.shortBadge(entry.level)
-        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
         let increased = contrast == .increased
+        let accentBarColor: Color = isErrorSeverity
+            ? theme.danger
+            : isWarnSeverity
+                ? theme.warning
+                : isInfoSeverity
+                    ? theme.accentFill.opacity(theme.isDark ? 0.65 : 0.55)
+                    : Color.clear
 
         HStack(alignment: .top, spacing: 8) {
             Text(badge)
                 .font(.caption2.weight(.bold).monospaced())
                 .foregroundStyle(tint)
                 .frame(minWidth: 30)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(tint.opacity(theme.pillFillOpacity), in: Capsule())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(tint.opacity(theme.pillFillOpacity), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
-            Text(entry.domain)
+            Text("[\(entry.domain)]")
                 .font(.caption2.weight(.semibold).monospaced())
                 .foregroundStyle(theme.secondaryInk)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(theme.insetSurface, in: Capsule())
                 .lineLimit(1)
+                .padding(.top, 2)
 
             Text(entry.message)
                 .font(.caption.monospaced())
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(isErrorSeverity ? theme.danger : Color.primary)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 2)
@@ -101,23 +105,28 @@ internal struct LogRowCard: View {
             guard !Task.isCancelled else { return }
             copied = false
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
         .background(
-            ZStack {
-                shape.fill(theme.wellSurface)
-                if isErrorSeverity {
-                    shape.fill(theme.danger.opacity(theme.isDark ? 0.10 : 0.06))
-                }
-            }
+            isErrorSeverity
+                ? theme.danger.opacity(theme.isDark ? 0.10 : 0.06)
+                : isWarnSeverity
+                    ? theme.warning.opacity(theme.isDark ? 0.08 : 0.05)
+                    : Color.clear
         )
-        .clipShape(shape)
-        .overlay(
-            shape.strokeBorder(
-                increased ? theme.strongBorder : theme.hairlineBorder,
-                lineWidth: increased ? 1.5 : 0.75
-            )
-        )
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(accentBarColor)
+                .frame(width: 2)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(increased ? theme.strongBorder : theme.hairlineBorder)
+                .frame(height: increased ? 1.0 : 0.75)
+                .padding(.horizontal, 14)
+        }
     }
 }
 #endif

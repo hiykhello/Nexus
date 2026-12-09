@@ -101,6 +101,7 @@ public struct BentoCardModifier: ViewModifier {
         content
             .padding(padding)
             .background(theme.cardSurface, in: shape)
+            .clipShape(shape)
             .overlay(
                 shape.strokeBorder(
                     increased ? theme.strongBorder : theme.hairlineBorder,

@@ -121,16 +121,11 @@ internal struct ConnectionRowCard: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.proxyCard, style: .continuous)
         let increased = contrast == .increased
-        let borderColor: Color = isSelected
-            ? theme.accentFill
-            : (increased ? theme.strongBorder : Color.clear)
-        let borderWidth: CGFloat = (isSelected || increased) ? 1.5 : 0.75
 
         HStack(alignment: .center, spacing: 8) {
             Button(action: onSelect) {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 6) {
                     if dynamicTypeSize.isAccessibilitySize {
                         VStack(alignment: .leading, spacing: 6) {
                             headerIdentity
@@ -156,47 +151,59 @@ internal struct ConnectionRowCard: View {
                         maxTotalBytes: maxTotalBytes
                     )
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
+                .padding(.leading, 16)
+                .padding(.trailing, 10)
+                .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(shape)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(NexusSurfaceButtonStyle(cornerRadius: NexusCornerRadius.proxyCard))
+            .buttonStyle(.plain)
 
             ConnectionRowCloseButton(onClose: onClose)
-                .padding(.trailing, 10)
+                .padding(.trailing, 12)
         }
         .background(
-            ZStack {
-                shape.fill(isSelected ? theme.cardSurface : theme.wellSurface)
-                if isSelected {
-                    shape.fill(theme.accentFill.opacity(theme.isDark ? 0.16 : 0.10))
-                }
-            }
+            isSelected
+                ? theme.accentFill.opacity(theme.isDark ? 0.14 : 0.08)
+                : Color.clear
         )
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+        .overlay(alignment: .leading) {
+            if isSelected {
+                RoundedRectangle(cornerRadius: 1.25, style: .continuous)
+                    .fill(theme.accentFill)
+                    .frame(width: 2.5)
+                    .padding(.vertical, 6)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(increased ? theme.strongBorder : theme.hairlineBorder)
+                .frame(height: increased ? 1.0 : 0.75)
+                .padding(.horizontal, 14)
+        }
         .accessibilityElement(children: .contain)
     }
 
     private var headerIdentity: some View {
         HStack(spacing: 7) {
-            ConnectionOutboundCapsule(conn: conn)
-
             Text(protocolBadge)
-                .font(.caption2.weight(.semibold).monospaced())
+                .font(.caption2.weight(.bold).monospaced())
                 .foregroundStyle(theme.secondaryInk)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(theme.insetSurface, in: Capsule())
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(theme.wellSurface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .lineLimit(1)
 
             Text(targetText)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.primary)
+                .font(.subheadline.weight(isSelected ? .bold : .semibold))
+                .foregroundStyle(isSelected ? theme.accentText : Color.primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .nexusTooltip(targetText)
+
+            ConnectionOutboundCapsule(conn: conn)
         }
     }
 

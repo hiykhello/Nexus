@@ -181,6 +181,10 @@ public struct ProxyNodeCard: View {
 
                     Spacer(minLength: 4)
 
+                    if let ms = displayLatency, ms >= 0 {
+                        LatencySignalBarsView(latencyMs: ms, tint: rttTint, track: theme.hairlineBorder)
+                    }
+
                     Text(latencyText)
                         .font(.caption.weight(.bold).monospacedDigit())
                         .foregroundStyle(rttTint)
@@ -254,6 +258,31 @@ public struct ProxyNodeCard: View {
                 ? "\(memberTitle)，延迟 \(latencyText)"
                 : "\(memberTitle)，\(resolvedSubtitle)，延迟 \(latencyText)"
         )
+    }
+}
+
+private struct LatencySignalBarsView: View {
+    let latencyMs: Int64
+    let tint: Color
+    let track: Color
+
+    private var activeBars: Int {
+        if latencyMs < 80 { return 4 }
+        if latencyMs < 180 { return 3 }
+        if latencyMs < 350 { return 2 }
+        return 1
+    }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 1.5) {
+            ForEach(1...4, id: \.self) { idx in
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(idx <= activeBars ? tint : track)
+                    .frame(width: 2.5, height: CGFloat(idx) * 2.5 + 1.5)
+            }
+        }
+        .frame(height: 11.5, alignment: .bottom)
+        .accessibilityHidden(true)
     }
 }
 

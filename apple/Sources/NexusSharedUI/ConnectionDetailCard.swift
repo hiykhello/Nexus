@@ -61,8 +61,9 @@ public struct ConnectionDetailCard: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             headerSection
+            traceTimelineGroup
             metadataWellGroup
             footerActions
         }
@@ -129,18 +130,60 @@ public struct ConnectionDetailCard: View {
         }
     }
 
+    private var traceTimelineGroup: some View {
+        let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
+        let inbound = NexusDisplayCopy.connectionInboundLabel(inbound: detail.inbound, listener: detail.listener)
+        let proto = detail.protocolName.isEmpty ? "TCP" : detail.protocolName.uppercased()
+        let isDirect = detail.outbound.lowercased() == "direct" || detail.path.lowercased() == "direct"
+
+        return VStack(alignment: .leading, spacing: 0) {
+            traceStepRow(label: "入站", value: inbound, dotColor: theme.secondaryInk, accent: false, isLast: false)
+            traceStepRow(label: "协议", value: proto, dotColor: theme.accentFill, accent: false, isLast: false)
+            traceStepRow(label: "规则", value: routeSummary, dotColor: theme.accentFill, accent: false, isLast: false)
+            traceStepRow(label: "出站", value: outboundLabel, dotColor: isDirect ? theme.signalEmerald : theme.accentFill, accent: true, isLast: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(theme.wellSurface, in: shape)
+    }
+
+    private func traceStepRow(label: String, value: String, dotColor: Color, accent: Bool, isLast: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(spacing: 0) {
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 6, height: 6)
+                    .padding(.top, 5)
+                if !isLast {
+                    Rectangle()
+                        .fill(theme.hairlineBorder)
+                        .frame(width: 1.5, height: 14)
+                }
+            }
+            .frame(width: 10)
+
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(theme.secondaryInk)
+                .frame(width: 34, alignment: .leading)
+                .padding(.top, 1)
+
+            Text(value)
+                .font(.caption.weight(accent ? .bold : .semibold).monospaced())
+                .foregroundStyle(accent ? theme.accentText : Color.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private var metadataWellGroup: some View {
         let shape = RoundedRectangle(cornerRadius: NexusCornerRadius.tile, style: .continuous)
         let increased = contrast == .increased
-        let inbound = NexusDisplayCopy.connectionInboundLabel(inbound: detail.inbound, listener: detail.listener)
         let source = detail.source.isEmpty ? "—" : detail.source
 
         return VStack(alignment: .leading, spacing: 10) {
-            metadataRow(label: "链路", value: "\(inbound) → \(outboundLabel)")
-            hairlineSeparator
             metadataRow(label: "来源", value: source)
-            hairlineSeparator
-            metadataRow(label: "命中规则", value: routeSummary)
             if let processSummary {
                 hairlineSeparator
                 metadataRow(label: "进程", value: processSummary)

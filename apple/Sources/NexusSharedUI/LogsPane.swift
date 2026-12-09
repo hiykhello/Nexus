@@ -405,54 +405,75 @@ public struct LogsPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .bentoCard(padding: 20, cornerRadius: NexusCornerRadius.bento)
         } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
-                        ForEach(visible) { entry in
-                            LogRowCard(entry: entry)
-                                .contextMenu {
-                                    Button("复制此条") {
-                                        NexusByteFormat.copyToClipboard(formatLogsSnapshot([entry]))
+            VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(visible) { entry in
+                                LogRowCard(entry: entry)
+                                    .contextMenu {
+                                        Button("复制此条") {
+                                            NexusByteFormat.copyToClipboard(formatLogsSnapshot([entry]))
+                                        }
+                                    }
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id(Self.tailSentinelID)
+                                .onAppear {
+                                    tailDisappearCheckTask?.cancel()
+                                    tailDisappearCheckTask = nil
+                                    isTailVisible = true
+                                }
+                                .onDisappear {
+                                    isTailVisible = false
+                                    guard autoFollow else { return }
+                                    tailDisappearCheckTask?.cancel()
+                                    tailDisappearCheckTask = Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(120))
+                                        guard !Task.isCancelled else { return }
+                                        if !isTailVisible { autoFollow = false }
                                     }
                                 }
                         }
-                        Color.clear
-                            .frame(height: 1)
-                            .id(Self.tailSentinelID)
-                            .onAppear {
-                                tailDisappearCheckTask?.cancel()
-                                tailDisappearCheckTask = nil
-                                isTailVisible = true
-                            }
-                            .onDisappear {
-                                isTailVisible = false
-                                guard autoFollow else { return }
-                                tailDisappearCheckTask?.cancel()
-                                tailDisappearCheckTask = Task { @MainActor in
-                                    try? await Task.sleep(for: .milliseconds(120))
-                                    guard !Task.isCancelled else { return }
-                                    if !isTailVisible { autoFollow = false }
-                                }
-                            }
                     }
-                    .padding(.vertical, 2)
-                }
-                .onAppear { if autoFollow { proxy.scrollTo(Self.tailSentinelID, anchor: .bottom) } }
-                .onDisappear {
-                    tailDisappearCheckTask?.cancel()
-                    tailDisappearCheckTask = nil
-                }
-                .onChange(of: visible.last?.id) { _, lastID in
-                    if autoFollow && !isPaused && lastID != nil {
+                    .onAppear { if autoFollow { proxy.scrollTo(Self.tailSentinelID, anchor: .bottom) } }
+                    .onDisappear {
+                        tailDisappearCheckTask?.cancel()
+                        tailDisappearCheckTask = nil
+                    }
+                    .onChange(of: visible.last?.id) { _, lastID in
+                        if autoFollow && !isPaused && lastID != nil {
+                            proxy.scrollTo(Self.tailSentinelID, anchor: .bottom)
+                        }
+                    }
+                    .onChange(of: jumpToBottomTrigger) { _, _ in
                         proxy.scrollTo(Self.tailSentinelID, anchor: .bottom)
                     }
                 }
-                .onChange(of: jumpToBottomTrigger) { _, _ in
-                    proxy.scrollTo(Self.tailSentinelID, anchor: .bottom)
+
+                // Calm Ring-Buffer Status Footer
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(isPaused ? theme.warning : (isStreaming ? theme.signalEmerald : theme.secondaryInk))
+                        .frame(width: 6, height: 6)
+                    Text(isPaused ? "流已暂停" : (isStreaming ? "实时日志流已连接" : "本地缓冲"))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(theme.secondaryInk)
+                    Spacer(minLength: 4)
+                    Text("\(autoFollow ? "自动跟随" : "已锁定位置") · \(visible.count) 条记录")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(theme.secondaryInk)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(theme.wellSurface)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(theme.hairlineBorder).frame(height: 0.75)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .bentoCard(padding: 12, cornerRadius: NexusCornerRadius.bento)
+            .bentoCard(padding: 0, cornerRadius: NexusCornerRadius.bento)
         }
     }
 }
