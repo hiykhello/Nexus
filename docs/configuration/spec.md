@@ -86,7 +86,7 @@
 | `http` | HTTP/1.1 / H2 / H3 | 明文 H1 或启用 `tls` 升级现代 H2/H3（含 `connect-udp`），Basic 认证与 16 KiB 头上限 | 基础图 / `naive` |
 | `fixed-tcp` | 固定目的 TCP | `listen`（TCP 或 Unix Socket `unix-path="/..."` / `"@abstract"`）、`target` | 基础图 |
 | `fixed-udp` | 固定目的 UDP | `listen`、`target`、`udp-timeout-ms` | 基础图 |
-| `vless` | TCP + XUDP | 多用户 `users`、`tls` / `reality`、`flow "xtls-rprx-vision"`、传输 `httpupgrade`/`ws`/`grpc`/`xhttp`、`multiplex`（`smux-v2`/`h2mux`） | `vless` / `grpc-vless` / `xhttp-vless` |
+| `vless` | TCP + XUDP | 多用户 `users`、`tls` / `reality`（含 `mldsa65-seed-file`）、`decryption`（`mlkem768x25519plus` 后量子加密，支持无 TLS 独立或叠层）、`finalmask`（正交 TCP/UDP 遮罩）、`flow "xtls-rprx-vision"`、传输 `httpupgrade`/`ws`/`grpc`/`xhttp`、`multiplex`（`smux-v2`/`h2mux`） | `vless` / `grpc-vless` / `xhttp-vless` |
 | `shadowsocks` | TCP + 原生 UDP + UoT v2 | 仅 SS-2022（`2022-blake3-{aes-128-gcm,aes-256-gcm,chacha20-poly1305}`）、多用户 EIH、`udp-over-tcp "v2"`、`multiplex` | `ss2022` |
 | `trojan` | TCP + 流内 UDP | 密码认证、`tls`、传输 `ws`/`httpupgrade`/`grpc`、`fallback`/`masquerade` | `trojan` |
 | `anytls` | TCP + 子流复用 | 密码认证、`tls`、支持叠加 `ws`/`httpupgrade`/`grpc` | `anytls` |
@@ -115,7 +115,7 @@
 | --- | --- | --- | --- |
 | `direct` | 原生 TCP/UDP 直连 | `network strategy="require\|prefer\|fallback\|hybrid"`、绑定/mark/`netns`/`protect-path` | 基础图 |
 | `block` | 终止连接（黑洞/拒绝） | 无必填字段，可直接写 `block` | 基础图 |
-| `vless` | TCP + UDP（`xudp`/`packetaddr`/`fixed`） | `server`、`uuid-file`、`tls`/`reality`、`flow "xtls-rprx-vision"`、uTLS `fingerprint`、`ech-config-file`/`ech-dns`、`tls-fragment`、传输 `ws`/`httpupgrade`/`grpc`/`xhttp`、`packet-encoding`、`multiplex` | `vless` / `grpc-vless` / `xhttp-vless` |
+| `vless` | TCP + UDP（`xudp`/`packetaddr`/`fixed`） | `server`、`uuid-file`、`tls`/`reality`（含 `mldsa65-verify`）、`encryption`（`mlkem768x25519plus` 1-RTT/0-RTT 后量子加密）、`finalmask`（TCP `fragment`/`header` + UDP `dtls`/`srtp`/`utp`/`wechat-video`/`wireguard`/`dns`/`salamander`/`noise`）、`flow "xtls-rprx-vision"`、uTLS `fingerprint`、`ech-config-file`/`ech-dns`、`tls-fragment`、传输 `ws`/`httpupgrade`/`grpc`/`xhttp`、`packet-encoding`、`multiplex` | `vless` / `grpc-vless` / `xhttp-vless` |
 | `shadowsocks` | SS-2022 TCP + 原生 UDP / UoT v2 | `server`、`method`（`2022-blake3-{aes-128-gcm,aes-256-gcm,chacha20-poly1305}`）、`password-file`/`key-file`、`identity-key-file`（EIH）、`udp-over-tcp "v2"`、`udp-mode "native"`、`multiplex` | `ss2022` |
 | `trojan` | TLS TCP + 流内 UDP | `server`、`password-file`、`tls`、可选 `ws`/`httpupgrade`/`grpc` | `trojan` |
 | `anytls` | TLS 子流池复用 | `server`、`password-file`、`tls`、`max-sessions`、`min-idle`、`idle-timeout-ms`、`check-interval-ms` | `anytls` |

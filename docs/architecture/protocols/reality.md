@@ -1,6 +1,8 @@
 # Reality 接入设计
 
-REALITY 客户端/服务端（含 `X25519MLKEM768` 与 fallback）已接入生产双后端，与自研 TLS/uTLS 边界共用。本文记录协议认证模型、边界与互操作契约，具体实现以逐字段线规与测试向量为准。
+REALITY 客户端/服务端（含 `X25519MLKEM768`、后量子 `ML-DSA-65` 证书附加签名/验证与 fallback）已接入生产双后端，与自研 TLS/uTLS 边界共用。本文记录协议认证模型、边界与互操作契约，具体实现以逐字段线规与测试向量为准。
+
+- **后量子 `ML-DSA-65` 证书扩展认证**（Xray-core 线规互操作）：服务端配置 `mldsa65-seed-file`（32 字节 Base64URL/Hex 私钥种子）后，在 REALITY 自签 Ed25519 证书中携带 OID `0.0`（3309 字节 `OCTET STRING`）扩展，对 `HMAC-SHA512(AuthKey, ed25519_pub || ClientHello.Raw || ServerHello.Raw)` 执行 `ML-DSA-65` 签名；客户端配置 `mldsa65-verify`（1952 字节 Base64URL 公钥）时绑定原始 `ClientHello`/`ServerHello` 强制验签。可通过 `nexus generate mldsa65` 生成密钥对。
 
 ## 身份与承载
 

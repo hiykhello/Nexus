@@ -70,6 +70,8 @@ _nexus() {
     generate_cmds=(
         'uuid:Generate random UUIDv4'
         'reality-keypair:Generate X25519 REALITY keypair'
+        'mldsa65:Generate REALITY ML-DSA-65 seed and verify key'
+        'vless-enc:Generate VLESS Encryption (mlkem768x25519plus) keypairs'
         'wg-keypair:Generate WireGuard keypair'
         'ss2022-key:Generate Shadowsocks 2022 base64 PSK'
         'tls-selfsigned:Generate self-signed TLS certificate'

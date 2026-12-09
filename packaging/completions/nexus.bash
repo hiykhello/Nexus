@@ -11,7 +11,7 @@ _nexus_completions() {
     local state_cmds="inspect clear-cache reset --help"
     local provider_cmds="inspect sync --help"
     local workspace_cmds="compose refresh-subscription export-share import-share seal-sync open-sync --help"
-    local generate_cmds="uuid reality-keypair wg-keypair ss2022-key tls-selfsigned ech-keypair --help"
+    local generate_cmds="uuid reality-keypair mldsa65 vless-enc wg-keypair ss2022-key tls-selfsigned ech-keypair --help"
     local tools_cmds="fetch connect stun udp-probe --help"
     local sysproxy_cmds="status on off --help"
     local service_cmds="install uninstall start stop restart status --help"

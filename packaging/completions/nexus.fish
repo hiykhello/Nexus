@@ -57,7 +57,7 @@ complete -c nexus -n "__fish_seen_subcommand_from state" -l target -r -a "fakeip
 complete -c nexus -n "__fish_seen_subcommand_from state" -l confirm -d "Confirm destructive reset"
 
 # generate, tools, workspace
-complete -c nexus -n "__fish_seen_subcommand_from generate; and not __fish_seen_subcommand_from uuid reality-keypair wg-keypair ss2022-key tls-selfsigned ech-keypair" -a "uuid reality-keypair wg-keypair ss2022-key tls-selfsigned ech-keypair"
+complete -c nexus -n "__fish_seen_subcommand_from generate; and not __fish_seen_subcommand_from uuid reality-keypair mldsa65 vless-enc wg-keypair ss2022-key tls-selfsigned ech-keypair" -a "uuid reality-keypair mldsa65 vless-enc wg-keypair ss2022-key tls-selfsigned ech-keypair"
 complete -c nexus -n "__fish_seen_subcommand_from tools; and not __fish_seen_subcommand_from fetch connect stun udp-probe" -a "fetch connect stun udp-probe"
 complete -c nexus -n "__fish_seen_subcommand_from workspace; and not __fish_seen_subcommand_from compose refresh-subscription export-share import-share seal-sync open-sync" -a "compose refresh-subscription export-share import-share seal-sync open-sync"
 

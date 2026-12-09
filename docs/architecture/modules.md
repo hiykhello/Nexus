@@ -18,12 +18,12 @@
 | `src/base/utility/`（`utility`） | `atomic_shared_ptr`、`scope_exit`、跨平台常量栅栏清零 `secure_zero` 与 `tls_fingerprint` |
 | `src/base/encoding/`（`encoding.*`） | `base64`（含 `decode_base64_pem`）、`base64_key`（SS-2022 密钥解码）、`endian`、`hex` 与 `json` |
 | `src/base/platform/`（`platform.*`） | OS 文件、IP 地址、进程归属、Unix Socket、网络选择、Netlink/resolved 与平台后端 |
-| `src/base/crypto/`（`crypto`） | BoringSSL `libcrypto` AEAD / ECDH / HKDF / ML-KEM 原语包装 |
+| `src/base/crypto/`（`crypto`） | BoringSSL `libcrypto` AEAD / ECDH / HKDF / ML-KEM-768 / ML-DSA-65 原语包装 |
 | `src/net/rules/`（`policy`） | 独立规则语义模型、KDL/BEVE/SRS 解码、`NXMM` 零拷贝 mmap 规则集、DNS 策略与 `rulefile` 原子 I/O（零代理/应用依赖） |
-| `src/net/core/`（`net-core`） | 独立 C++26 协程异步网络框架：Coro/Socket、TLS 1.3/1.2（+ uTLS/ECH/mTLS/kTLS）、HTTP/1.1 & HTTP/2、QUIC & HTTP/3、WebSocket/gRPC/HTTPUpgrade/XHTTP/Mux、SBO 协议嗅探与 Logging/Memory/State（零代理/应用依赖） |
-| `src/net/dns/`（`dns`）与 `src/net/dns-shared/`（`dns-group-core`） | 独立异步 DNS 引擎（DoU/DoT/DoH/DoQ/DHCP/mDNS/乐观缓存/单飞去重/共享视图；仅 `fakeip` 与 `https3-query` 可选特性引入 `protocols`） |
+| `src/net/core/`（`net-core`） | 独立 C++26 协程异步网络框架：Coro/Socket、TLS 1.3/1.2（+ uTLS/ECH/mTLS/kTLS）、HTTP/1.1 & HTTP/2、QUIC & 独立 HTTP/3 客户端（`http3-client`）、WebSocket/gRPC/HTTPUpgrade/XHTTP/Mux、`FinalMask` 正交 TCP/UDP 流量遮罩（`finalmask`）、SBO 协议嗅探与 Logging/Memory/State（100% 零代理/应用依赖） |
+| `src/net/dns/`（`dns`）与 `src/net/dns-shared/`（`dns-group-core`） | 100% 零代理依赖的独立异步 DNS 引擎（DoU/DoT/DoH/DoQ/DoH3/DHCP/mDNS/FakeIP/乐观缓存/单飞去重/共享视图） |
 | `src/net/tun/`（`tun`） | 独立零宏跨平台系统 TUN 与用户态 L3/L4 TCP/UDP/ICMP 协议栈（零代理/应用依赖） |
-| `src/protocols/`（`protocols`） | Layer 3 代理、VPN 与运维协议状态机（SOCKS5、UoT、VLESS/REALITY/Vision/XUDP、SS-2022、Trojan、AnyTLS、Hy2、TUIC、MASQUE、WireGuard、Tailscale、OpenVPN、OpenConnect、SSH、Naive、Snell、ShadowTLS、ACME、NTP） |
+| `src/protocols/`（`protocols`） | Layer 3 代理、VPN 与运维协议状态机（SOCKS5、UoT、VLESS/REALITY(+ML-DSA-65)/Vision/XUDP/VLESS Encryption、SS-2022、Trojan、AnyTLS、Hy2、TUIC、MASQUE、WireGuard、Tailscale、OpenVPN、OpenConnect、SSH、Naive、Snell、ShadowTLS、ACME、NTP） |
 | `src/relay/`（`relay-runtime`） | 零虚派发异步转发内核、入站监听、会话接管、7 类 L3 Endpoints 运行时与代际热重载 |
 | `src/app/config/`（`app-config`） | Nexus KDL 2.0 主配置解析与强类型校验（单向依赖 `policy`、`net-core` 与 `base/*`） |
 | `src/app/provider/`（`app-provider`） | 外部订阅格式转换（URI / Clash YAML / sing-box JSON / OVPN）与 Workspace v2 合成/E2EE 同步 |
@@ -34,8 +34,8 @@
 通过 `mcpp` 源码级模块组合（C++26 命名模块 + 全程序 LTO / PGO 内联），上述解耦带来**零运行时性能损耗**（零虚派发、零额外 ABI 边界、零堆分配增加），同时形成 4 组可直接对外复用的纯基础/网络框架子包：
 
 - **`src/base/*`**（`containers` / `functional` / `utility` / `encoding` / `crypto` / `platform`）：纯 `import std;` 现代 C++26 叶子基础库。
-- **`src/net/core/`**（`net-core`）：独立异步网络框架（可脱离代理业务单独构建，例如 `mcpp build -p net-core --features tls,http2,quic-tls,http3-core,quic-sniff,websocket,grpc-tls,h2mux`），并通过 `mcpp 2026.12.9.1+` 的 `[defines.<MACRO>]` 暴露 `NEXUS_SNIFF_INLINE_BYTES`、`NEXUS_STREAM_RELAY_LARGE_BYTES`、`NEXUS_STREAM_RELAY_POOL_CAP` 等带范围校验的编译期调优参数（`scope = "private"`，零宏泄漏；`mcpp why defines` 可查溯源）。
-- **`src/net/tun/`**（`tun`）与 **`src/net/dns/`**（`dns`）：可独立复用的跨平台用户态包栈与异步 DNS 引擎。
+- **`src/net/core/`**（`net-core`）：独立异步网络框架（可脱离代理业务单独构建，例如 `mcpp build -p net-core --features tls,http2,quic-tls,http3-client,finalmask,quic-sniff,websocket,grpc-tls,h2mux`），并通过 `mcpp 2026.12.9.1+` 的 `[defines.<MACRO>]` 暴露 `NEXUS_SNIFF_INLINE_BYTES`、`NEXUS_STREAM_RELAY_LARGE_BYTES`、`NEXUS_STREAM_RELAY_POOL_CAP` 等带范围校验的编译期调优参数（`scope = "private"`，零宏泄漏；`mcpp why defines` 可查溯源）。
+- **`src/net/tun/`**（`tun`）与 **`src/net/dns/`**（`dns`）：100% 零代理依赖的跨平台用户态包栈与全功能异步 DNS 引擎（含 `https3-query` 与泛型 `fakeip`，由 `tests/net-core-consumer/` 与 `tests/mcpp_sidecar_isolation.py` 持续门禁校验）。
 - **`src/net/rules/`**（`policy`）：可独立复用的高性能规则编译与 `NXMM` mmap 匹配引擎（例如 `mcpp build -p policy --features srs`）。
 
 ## 模块解耦原则
