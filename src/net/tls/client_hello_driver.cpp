@@ -47,9 +47,10 @@ namespace tls {
     auto ClientHelloDriver::take_authenticated_handshake() -> std::expected<ClientHandshake,ClientHelloDriverError> {
         if (!exchange_.ready() || !authenticated_ || !verifier_) return std::unexpected(ClientHelloDriverError::invalid_state);
         auto pending=std::move(verifier_);
+        auto verifier=pending.release(exchange_.current_hello_wire(),exchange_.server_hello_wire());
         auto raw=exchange_.take_flight(); if (!raw) return std::unexpected(raw.error());
         auto flight=ClientFlight::from_raw(std::move(*raw)); if (!flight) return std::unexpected(ClientHelloDriverError::invalid_hello);
-        auto handshake=ClientHandshake::create_from_flight_with_verifier(std::move(*flight),pending.release());
+        auto handshake=ClientHandshake::create_from_flight_with_verifier(std::move(*flight),std::move(verifier));
         if (!handshake) return std::unexpected(ClientHelloDriverError::invalid_hello);
         return std::move(*handshake);
     }

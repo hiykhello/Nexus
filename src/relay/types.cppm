@@ -26,7 +26,11 @@ export namespace relay {
     using QuicEchOptions = config::QuicEchOptions;
 
     enum class TlsKeyExchange { x25519, x25519_mlkem768, x25519_mlkem768_only };
-    struct Reality { std::array<std::uint8_t, 32> public_key{}; std::array<std::uint8_t, 8> short_id{}; };
+    struct Reality {
+        std::array<std::uint8_t, 32> public_key{};
+        std::array<std::uint8_t, 8> short_id{};
+        std::vector<std::uint8_t> mldsa65_verify{};
+    };
     struct RealityInbound {
         std::string private_key_file, certificate_file, signing_key_file, fallback_host;
         std::uint16_t fallback_port = 0;
@@ -34,6 +38,7 @@ export namespace relay {
         std::vector<std::array<std::uint8_t, 8>> short_ids;
         std::uint64_t max_time_difference_seconds = 60;
         std::optional<std::size_t> fallback_resolver;
+        std::string mldsa65_seed_file{};
     };
     struct InboundTlsRuntime {
         std::shared_ptr<void> atomic_credential{};

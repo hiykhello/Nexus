@@ -4,7 +4,11 @@ import std;
 
 export namespace tls {
     enum class CertificateVerifyError { invalid_certificate, invalid_message, unsupported_scheme, unoffered_scheme, invalid_transcript, invalid_signature, crypto_error };
-    struct Ed25519CertificateFields { std::array<std::uint8_t,32> public_key; std::array<std::uint8_t,64> signature; };
+    struct Ed25519CertificateFields {
+        std::array<std::uint8_t,32> public_key;
+        std::array<std::uint8_t,64> signature;
+        std::optional<std::array<std::uint8_t,3309>> mldsa65_extension;
+    };
     // Extracts fields only; does not authenticate the certificate.
     [[nodiscard]] auto ed25519_certificate_fields(std::span<std::uint8_t const> certificate_der)
         -> std::expected<Ed25519CertificateFields,CertificateVerifyError>;

@@ -26,6 +26,7 @@ export namespace vless::detail {
             std::vector<std::array<std::uint8_t,32>> certificate_pins;
             tls::OutboundFragmentOptions tls_fragment{};
             std::vector<std::string> custom_alpn;
+            std::shared_ptr<crypto::Mldsa65Public const> reality_mldsa65_verify;
         };
         std::string host;
         std::uint16_t port;
@@ -50,6 +51,9 @@ export namespace vless::detail {
         }
         [[nodiscard]] auto custom_alpn_view() const noexcept -> std::span<std::string const> {
             return extras ? std::span<std::string const>{extras->custom_alpn} : std::span<std::string const>{};
+        }
+        [[nodiscard]] auto reality_mldsa65_verify() const noexcept -> std::shared_ptr<crypto::Mldsa65Public const> {
+            return extras ? extras->reality_mldsa65_verify : nullptr;
         }
 
         [[nodiscard]] static auto is_low_order_x25519(std::array<std::uint8_t,32> const& key) noexcept -> bool {
@@ -205,7 +209,7 @@ export namespace vless::detail {
                 if (reality) {
                     if (verification_time<0 || static_cast<std::uint64_t>(verification_time)>std::numeric_limits<std::uint32_t>::max()) return std::unexpected("invalid Reality time");
                     reality::Identity identity{{1,8,24},static_cast<std::uint32_t>(verification_time),reality->short_id};
-                    auto session=reality::create_client_session(std::move(shape->hello),shape->initial_groups(),reality->public_key,identity);
+                    auto session=reality::create_client_session(std::move(shape->hello),shape->initial_groups(),reality->public_key,identity,reality_mldsa65_verify());
                     if (!session) return std::unexpected("invalid Reality client configuration");
                     auto io=tls::ClientHandshakeIo::create(std::move(*session),now,deadline);
                     if (!io) return std::unexpected("invalid TLS handshake deadline");
@@ -227,7 +231,7 @@ export namespace vless::detail {
             if (reality) {
                 if (verification_time<0 || static_cast<std::uint64_t>(verification_time)>std::numeric_limits<std::uint32_t>::max()) return std::unexpected("invalid Reality time");
                 reality::Identity identity{{1,8,24},static_cast<std::uint32_t>(verification_time),reality->short_id};
-                auto session=reality::create_client_session(std::move(*hello),groups,reality->public_key,identity);
+                auto session=reality::create_client_session(std::move(*hello),groups,reality->public_key,identity,reality_mldsa65_verify());
                 if (!session) return std::unexpected("invalid Reality client configuration");
                 auto io=tls::ClientHandshakeIo::create(std::move(*session),now,deadline);
                 if (!io) return std::unexpected("invalid TLS handshake deadline");
@@ -311,7 +315,13 @@ export namespace vless::detail {
             auto const pins = config.effective_certificate_sha256();
             auto const alpn = config.effective_alpn();
             auto const& frag = config.effective_tls_fragment();
-            if (!pins.empty() || !alpn.empty() || frag.enabled || frag.record_fragment) {
+            std::shared_ptr<crypto::Mldsa65Public const> reality_mldsa65;
+            if (config.reality && !config.reality->mldsa65_verify.empty()) {
+                auto parsed_mldsa=crypto::Mldsa65Public::from_bytes(config.reality->mldsa65_verify);
+                if (!parsed_mldsa) return std::unexpected("invalid Reality ML-DSA-65 verify key");
+                reality_mldsa65=std::make_shared<crypto::Mldsa65Public>(std::move(*parsed_mldsa));
+            }
+            if (!pins.empty() || !alpn.empty() || frag.enabled || frag.record_fragment || reality_mldsa65) {
                 profile.extras.emplace(Extras{
                     .certificate_pins={pins.begin(), pins.end()},
                     .tls_fragment={
@@ -322,6 +332,7 @@ export namespace vless::detail {
                         .fallback_delay_ms=frag.fallback_delay_ms,
                     },
                     .custom_alpn={alpn.begin(), alpn.end()},
+                    .reality_mldsa65_verify=std::move(reality_mldsa65),
                 });
             }
             if (config.transport) {

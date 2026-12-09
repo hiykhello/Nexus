@@ -23,6 +23,11 @@ namespace crypto {
         Mlkem768Private result; std::array<std::uint8_t,1184> public_key{};
         MLKEM768_generate_key(public_key.data(),nullptr,&result.key_); return result;
     }
+    auto Mlkem768Private::generate_seed(std::span<std::uint8_t,64> out_seed) -> std::expected<std::array<std::uint8_t,1184>,MlkemError> {
+        Mlkem768Private tmp; std::array<std::uint8_t,1184> public_key{};
+        MLKEM768_generate_key(public_key.data(),out_seed.data(),&tmp.key_);
+        return public_key;
+    }
     auto Mlkem768Private::from_seed(std::span<std::uint8_t const> seed) -> std::expected<Mlkem768Private,MlkemError> {
         if (seed.size()!=64) return std::unexpected(MlkemError::invalid_key);
         Mlkem768Private result;

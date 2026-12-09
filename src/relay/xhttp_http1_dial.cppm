@@ -160,7 +160,7 @@ namespace relay::vless_xhttp {
             auto& profile = peer.reality.emplace();
             profile.server_name = server_name;
             profile.key_exchange = static_cast<config::TlsKeyExchange>(exchange);
-            profile.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id};
+            profile.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id, reality->mldsa65_verify};
             profile.fingerprint = fingerprint;
             profile.record_size_limit = record_size;
             std::array<std::string_view, 1> alpn{peer.endpoint.version == xhttp::HttpVersion::http2 ? "h2" : "http/1.1"};

@@ -56,7 +56,11 @@ export namespace config {
         }
     };
     struct VlessOutbound {
-        struct Reality { std::array<std::uint8_t,32> public_key{}; std::array<std::uint8_t,8> short_id{}; };
+        struct Reality {
+            std::array<std::uint8_t,32> public_key{};
+            std::array<std::uint8_t,8> short_id{};
+            std::vector<std::uint8_t> mldsa65_verify{};
+        };
         std::string host;
         std::uint16_t port = 0;
         utility::SharedString uuid_file;

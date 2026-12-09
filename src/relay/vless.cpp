@@ -388,7 +388,7 @@ namespace relay {
         config::VlessOutbound config{"layer", 1, uuid_file, std::string(server_name), ca_file};
         config.key_exchange = group;
         config.vision = vision; config.transport = std::move(transport); config.fingerprint = fingerprint; config.record_size_limit = record_size_limit;
-        if (reality) config.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id};
+        if (reality) config.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id, reality->mldsa65_verify};
         auto profile = Profile::load(config); if (!profile) return std::unexpected(profile.error());
         auto shared = std::make_unique<OwnedProfile>(std::move(*profile), std::nullopt, timeout_ms);
         return TunnelLayerFactory{[profile = std::move(shared)](Session& session, pro::proxy<TunnelFacade>&& lower) {
@@ -425,7 +425,7 @@ namespace relay {
         config::VlessOutbound config{std::string(host), port, uuid_file, std::string(server_name), ca_file};
         config.key_exchange = group;
         config.vision = vision; config.transport = std::move(transport); config.fingerprint = fingerprint; config.record_size_limit = record_size_limit;
-        if (reality) config.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id};
+        if (reality) config.reality = config::VlessOutbound::Reality{reality->public_key, reality->short_id, reality->mldsa65_verify};
         config.packetaddr = packetaddr; config.fixed_udp = fixed_udp;
         if (!pins.empty() || !alpn.empty() || tls_fragment.enabled || tls_fragment.record_fragment) {
             auto& ex = config.mutable_tls_extras();

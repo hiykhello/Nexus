@@ -5,6 +5,7 @@ import reality.auth;
 import reality.server_credential;
 import tls.server_handshake_io;
 import tls.certificate_verify;
+import encoding.base64;
 import rulefile;
 
 export namespace reality {
@@ -12,14 +13,17 @@ export namespace reality {
     class ServerProfile {
         crypto::X25519Private private_key_;
         tls::ServerCredential template_credential_;
+        std::shared_ptr<crypto::Mldsa65Private const> mldsa65_key_;
         std::vector<std::string> names_;
         std::vector<std::array<std::uint8_t,8>> ids_;
         std::uint64_t max_time_difference_;
         std::shared_ptr<ReplayCache> replay_cache_{std::make_shared<ReplayCache>()};
         ServerProfile(crypto::X25519Private&& private_key,tls::ServerCredential&& credential,
+                      std::shared_ptr<crypto::Mldsa65Private const> mldsa65_key,
                       std::vector<std::string>&& names,
                       std::vector<std::array<std::uint8_t,8>>&& ids,std::uint64_t skew)
             : private_key_(std::move(private_key)),template_credential_(std::move(credential)),
+              mldsa65_key_(std::move(mldsa65_key)),
               names_(std::move(names)),ids_(std::move(ids)),max_time_difference_(skew) {}
         static auto bytes(std::span<char const> data) noexcept -> std::span<std::uint8_t const> {
             return {reinterpret_cast<std::uint8_t const*>(data.data()),data.size()};
@@ -35,7 +39,8 @@ export namespace reality {
         // omitting both generates a per-listener in-memory Ed25519 credential.
         [[nodiscard]] static auto load(std::string_view secret_path,std::string_view certificate_path,
             std::string_view signing_key_path,std::span<std::string const> names,
-            std::span<std::array<std::uint8_t,8> const> ids,std::uint64_t max_time_difference)
+            std::span<std::array<std::uint8_t,8> const> ids,std::uint64_t max_time_difference,
+            std::string_view mldsa65_seed_path = {})
             -> std::expected<ServerProfile,std::string> {
             if (names.empty() || names.size()>64 || ids.empty() || ids.size()>64)
                 return std::unexpected("Reality requires 1..64 server names and short IDs");
@@ -57,9 +62,36 @@ export namespace reality {
                 raw[i]=static_cast<std::uint8_t>((a<<4)|b);
             }
             auto key=crypto::X25519Private::from_bytes(raw); if (!key || !key->public_key()) return std::unexpected("invalid Reality private key");
+            std::shared_ptr<crypto::Mldsa65Private const> mldsa65_key;
+            if (!mldsa65_seed_path.empty()) {
+                auto seed_file=rulefile::read_private_file(mldsa65_seed_path);
+                if (!seed_file) return std::unexpected("Reality ML-DSA-65 seed: "+seed_file.error());
+                auto seed_text=seed_file->bytes();
+                while (!seed_text.empty() && (seed_text.back()=='\n' || seed_text.back()=='\r'))
+                    seed_text=seed_text.first(seed_text.size()-1);
+                std::array<std::uint8_t,32> seed_raw{};
+                Wipe wipe_seed{seed_raw};
+                if (seed_text.size()==64) {
+                    for (std::size_t i=0;i<32;++i) {
+                        auto a=hex(seed_text[2*i]),b=hex(seed_text[2*i+1]);
+                        if (a<0 || b<0) return std::unexpected("invalid Reality ML-DSA-65 seed hex");
+                        seed_raw[i]=static_cast<std::uint8_t>((a<<4)|b);
+                    }
+                } else {
+                    auto decoded=encoding::decode_base64url(std::string_view(seed_text.data(),seed_text.size()),true,32);
+                    if (!decoded || decoded->size()!=32)
+                        return std::unexpected("Reality ML-DSA-65 seed must be 32 bytes (base64url or 64 hex)");
+                    std::ranges::copy(*decoded,seed_raw.begin());
+                    crypto::cleanse(*decoded);
+                }
+                auto parsed_mldsa=crypto::Mldsa65Private::from_seed(seed_raw);
+                if (!parsed_mldsa) return std::unexpected("invalid Reality ML-DSA-65 seed");
+                mldsa65_key=std::make_shared<crypto::Mldsa65Private>(std::move(*parsed_mldsa));
+            }
             std::optional<tls::ServerCredential> credential;
             if (certificate_path.empty() && signing_key_path.empty()) {
-                auto generated=tls::ServerCredential::generate_ed25519();
+                auto generated=mldsa65_key ? tls::ServerCredential::generate_ed25519_mldsa65_template()
+                                           : tls::ServerCredential::generate_ed25519();
                 if (!generated) return std::unexpected("cannot generate Reality signing credential");
                 credential.emplace(std::move(*generated));
             } else {
@@ -72,12 +104,13 @@ export namespace reality {
                 auto cert=bytes(std::span{certificate->data(),certificate->size()});
                 auto fields=tls::ed25519_certificate_fields(cert);
                 auto parsed=tls::ServerCredential::create(cert,bytes(signing_key->bytes()));
-                if (!fields || cert.size()<67 || cert[cert.size()-67]!=3 || cert[cert.size()-66]!=65 || cert[cert.size()-65]!=0 ||
+                if (!fields || (mldsa65_key && !fields->mldsa65_extension) || cert.size()<67 || cert[cert.size()-67]!=3 || cert[cert.size()-66]!=65 || cert[cert.size()-65]!=0 ||
                     !std::ranges::equal(cert.last(64),fields->signature) || !parsed || parsed->scheme()!=0x0807)
                     return std::unexpected("invalid or mismatched Reality Ed25519 credential");
                 credential.emplace(std::move(*parsed));
             }
-            return ServerProfile(std::move(*key),std::move(*credential),std::vector<std::string>(names.begin(),names.end()),
+            return ServerProfile(std::move(*key),std::move(*credential),std::move(mldsa65_key),
+                                 std::vector<std::string>(names.begin(),names.end()),
                                  std::vector<std::array<std::uint8_t,8>>(ids.begin(),ids.end()),max_time_difference);
         }
         [[nodiscard]] auto private_key() const noexcept -> crypto::X25519Private const& { return private_key_; }
@@ -93,12 +126,31 @@ export namespace reality {
                 certificate_reservation=memory::Budget::reserve(budget,4*template_credential_.certificate().size()+4096);
                 if (!certificate_reservation) return std::unexpected("Reality handshake budget exceeded");
             }
-            auto credential=make_server_credential(auth,template_credential_);
-            if (!credential) return std::unexpected("cannot create Reality credential");
+            std::optional<tls::ServerCredential> credential;
+            if (mldsa65_key_) {
+                auto cloned=template_credential_.clone();
+                if (!cloned) return std::unexpected("cannot clone Reality template credential");
+                credential.emplace(std::move(*cloned));
+            } else {
+                auto signed_cred=make_server_credential(auth,template_credential_);
+                if (!signed_cred) return std::unexpected("cannot create Reality credential");
+                credential.emplace(std::move(*signed_cred));
+            }
             if (certificate_reservation) (void)certificate_reservation->shrink(credential->certificate().size());
             auto handshake=tls::ServerHandshakeIo::create(std::move(*credential),now,deadline,required_alpn,
                 tls::ServerCredential::max_certificate_list_size,std::move(budget),std::move(certificate_reservation));
             if (!handshake || !handshake->enable_authenticated_ed25519()) return std::unexpected("cannot create Reality handshake");
+            if (mldsa65_key_) {
+                auto auth_copy=auth.clone();
+                if (!auth_copy) return std::unexpected("cannot clone Reality auth key");
+                handshake->set_credential_finalizer([auth_key=std::move(*auth_copy),mldsa_key=mldsa65_key_](
+                    tls::ServerCredential&& tmpl,std::span<std::uint8_t const> ch,std::span<std::uint8_t const> sh)
+                    -> std::expected<tls::ServerCredential,tls::ServerHandshakeIoError> {
+                    auto signed_cred=make_server_credential_mldsa65(auth_key,*mldsa_key,tmpl,ch,sh);
+                    if (!signed_cred) return std::unexpected(tls::ServerHandshakeIoError::crypto_error);
+                    return std::move(*signed_cred);
+                });
+            }
             return std::move(*handshake);
         }
     };

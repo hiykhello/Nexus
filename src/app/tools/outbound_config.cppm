@@ -80,7 +80,7 @@ export namespace cli {
                 a.tcp_fast_open == b.tcp_fast_open && a.record_size_limit == b.record_size_limit &&
                 a.connect_timeout_ms == b.connect_timeout_ms &&
                 same_opt(a.reality, b.reality, [](auto const& x, auto const& y) noexcept {
-                    return x.public_key == y.public_key && x.short_id == y.short_id;
+                    return x.public_key == y.public_key && x.short_id == y.short_id && x.mldsa65_verify == y.mldsa65_verify;
                 }) &&
                 same_opt(a.bootstrap_resolver, b.bootstrap_resolver, eq) && a.bootstrap_index == b.bootstrap_index &&
                 same_opt(a.detour, b.detour, eq) && a.detour_index == b.detour_index &&

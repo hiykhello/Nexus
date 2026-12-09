@@ -11,6 +11,7 @@ module;
 module cli.gen_tools;
 import std;
 import crypto;
+import crypto.mldsa;
 import encoding.base64;
 
 namespace cli {
@@ -164,7 +165,7 @@ namespace cli {
 
     auto nexus_generate(int argc, char** argv) -> int {
         auto usage = [] {
-            std::cerr << "usage: nexus generate <uuid|reality-keypair|wg-keypair|ss2022-key|tls-selfsigned|ech-keypair> [options]\n";
+            std::cerr << "usage: nexus generate <uuid|reality-keypair|mldsa65|wg-keypair|ss2022-key|tls-selfsigned|ech-keypair> [options]\n";
         };
         if (argc < 2 || std::string_view(argv[1]) == "--help") { usage(); return argc < 2 ? 2 : 0; }
         std::string_view sub = argv[1];
@@ -178,6 +179,13 @@ namespace cli {
             auto res = generate_x25519_keypair(sub == "reality-keypair");
             if (!res) { std::cerr << res.error() << '\n'; return 1; }
             std::cout << "PrivateKey: " << res->first << "\nPublicKey: " << res->second << '\n';
+            return 0;
+        }
+        if (sub == "mldsa65" || sub == "mldsa65-keypair") {
+            auto kp = crypto::Mldsa65Private::generate();
+            if (!kp) { std::cerr << "failed to generate ML-DSA-65 keypair\n"; return 1; }
+            std::cout << "Seed: " << encoding::encode_base64url(kp->seed.view(), false)
+                      << "\nVerify: " << encoding::encode_base64url(kp->public_key, false) << '\n';
             return 0;
         }
         if (sub == "ss2022-key") {

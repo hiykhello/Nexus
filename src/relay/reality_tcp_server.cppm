@@ -23,7 +23,7 @@ namespace relay {
         static inline auto load(RealityInbound cfg) -> std::expected<RealityTcpProfile, std::string> {
             if (cfg.fallback_host.empty() || !cfg.fallback_port) return std::unexpected("invalid Reality fallback");
             auto ready = reality::ServerProfile::load(cfg.private_key_file, cfg.certificate_file, cfg.signing_key_file,
-                cfg.server_names, cfg.short_ids, cfg.max_time_difference_seconds);
+                cfg.server_names, cfg.short_ids, cfg.max_time_difference_seconds, cfg.mldsa65_seed_file);
             if (!ready) return std::unexpected(ready.error());
             return RealityTcpProfile{std::move(*ready), std::move(cfg.fallback_host), cfg.fallback_port, cfg.fallback_resolver};
         }

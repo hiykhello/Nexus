@@ -357,7 +357,7 @@ export namespace cli::run_detail {
             if (entry.vless->reality) {
                 auto const& cfg = *entry.vless->reality;
                 reality.emplace(relay::RealityInbound{cfg.private_key_file, cfg.certificate_file, cfg.signing_key_file,
-                    cfg.fallback_host, cfg.fallback_port, cfg.server_names, cfg.short_ids, cfg.max_time_difference_seconds, cfg.fallback_resolver_index});
+                    cfg.fallback_host, cfg.fallback_port, cfg.server_names, cfg.short_ids, cfg.max_time_difference_seconds, cfg.fallback_resolver_index, cfg.mldsa65_seed_file});
             }
             auto result = server.prepare_vless_inbound(entry.vless->certificate_file, entry.vless->private_key_file, users, entry.vless->vision, std::move(reality), names, entry.vless->transport, entry.vless->grpc, entry.vless->xhttp, entry.vless->multiplex);
             if (!result) { return std::unexpected("VLESS inbound: " + result.error()); }

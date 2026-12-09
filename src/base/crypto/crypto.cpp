@@ -201,6 +201,27 @@ namespace crypto {
         }
         return result;
     }
+    auto hmac_parts(Hash hash, std::span<std::uint8_t const> key,
+                    std::span<std::span<std::uint8_t const> const> parts) -> std::expected<Bytes, Error> {
+        static constexpr std::uint8_t dummy = 0;
+        auto* type = md(hash);
+        if (!type) return std::unexpected(Error::unsupported_algorithm);
+        ScopedHMAC_CTX ctx;
+        if (!HMAC_Init_ex(ctx.get(), key.empty() ? &dummy : key.data(), key.size(), type, nullptr)) {
+            ERR_clear_error(); return std::unexpected(Error::backend_failure);
+        }
+        for (auto part : parts) {
+            if (!part.empty() && !HMAC_Update(ctx.get(), part.data(), part.size())) {
+                ERR_clear_error(); return std::unexpected(Error::backend_failure);
+            }
+        }
+        Bytes result(EVP_MD_size(type));
+        unsigned int length = 0;
+        if (!HMAC_Final(ctx.get(), result.data(), &length) || length != result.size()) {
+            ERR_clear_error(); cleanse(result); return std::unexpected(Error::backend_failure);
+        }
+        return result;
+    }
     auto constant_time_equal(std::span<std::uint8_t const> a, std::span<std::uint8_t const> b) noexcept -> bool {
         if (a.size()!=b.size()) return false;
         return a.empty() || CRYPTO_memcmp(a.data(),b.data(),a.size())==0;

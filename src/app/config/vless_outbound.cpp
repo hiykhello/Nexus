@@ -1,6 +1,7 @@
 module config;
 import std;
 import config.kdl_common;
+import encoding.base64;
 import platform.socket_options;
 import glaze;
 
@@ -92,7 +93,7 @@ namespace config {
                     } else if (field.name=="reality") {
                         if (reality_seen || field.tag || !field.arguments.empty() || !field.properties.empty()) return error("invalid vless reality");
                         VlessOutbound::Reality reality;
-                        bool public_seen=false, short_seen=false;
+                        bool public_seen=false, short_seen=false, mldsa_seen=false;
                         auto decode=[](std::string_view text, auto& bytes, bool exact) {
                             if (text.size()%2 || text.size()>bytes.size()*2 || (exact && text.size()!=bytes.size()*2)) return false;
                             auto nib=[](char c)->int { if (c>='0' && c<='9') return c-'0'; if (c>='a' && c<='f') return c-'a'+10; if (c>='A' && c<='F') return c-'A'+10; return -1; };
@@ -103,7 +104,12 @@ namespace config {
                             auto value=scalar(item);
                             if (item.name=="public-key" && !public_seen && value && decode(*value,reality.public_key,true)) public_seen=true;
                             else if (item.name=="short-id" && !short_seen && value && decode(*value,reality.short_id,false)) short_seen=true;
-                            else return error("invalid vless reality field");
+                            else if (item.name=="mldsa65-verify" && !mldsa_seen && value) {
+                                auto decoded=encoding::decode_base64url(*value,true,1952);
+                                if (!decoded || decoded->size()!=1952) return error("invalid vless reality mldsa65-verify");
+                                reality.mldsa65_verify=std::move(*decoded);
+                                mldsa_seen=true;
+                            } else return error("invalid vless reality field");
                         }
                         if (!public_seen) return error("vless reality requires public-key");
                         result.reality=reality; reality_seen=true;

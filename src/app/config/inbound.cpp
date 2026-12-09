@@ -403,6 +403,8 @@ namespace config {
                                 reality.certificate_file = *value;
                             else if (item.name == "signing-key-file" && reality.signing_key_file.empty() && absolute_path(*value))
                                 reality.signing_key_file = *value;
+                            else if (item.name == "mldsa65-seed-file" && reality.mldsa65_seed_file.empty() && absolute_path(*value))
+                                reality.mldsa65_seed_file = *value;
                             else if (item.name == "server-name" && endpoint_name(*value) && reality.server_names.size() < 4096 &&
                                      !std::ranges::contains(reality.server_names, *value))
                                 reality.server_names.push_back(*value);

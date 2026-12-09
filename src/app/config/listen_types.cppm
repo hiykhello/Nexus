@@ -69,7 +69,7 @@ export namespace config {
     };
     struct VlessInbound {
         struct Reality {
-            std::string private_key_file, certificate_file, signing_key_file, fallback_host;
+            std::string private_key_file, certificate_file, signing_key_file, mldsa65_seed_file, fallback_host;
             std::uint16_t fallback_port = 0;
             std::vector<std::string> server_names;
             std::vector<std::array<std::uint8_t, 8>> short_ids;

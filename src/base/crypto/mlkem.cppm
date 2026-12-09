@@ -32,6 +32,8 @@ export namespace crypto {
         auto operator=(Mlkem768Private&&) noexcept -> Mlkem768Private&;
         // Uses BoringSSL randomness; entropy failures may abort the process.
         [[nodiscard]] static auto generate() -> std::expected<Mlkem768Private,MlkemError>;
+        // Generates a random 64-byte FIPS 203 seed (d || z) and its 1184-byte encapsulation key.
+        [[nodiscard]] static auto generate_seed(std::span<std::uint8_t,64> out_seed) -> std::expected<std::array<std::uint8_t,1184>,MlkemError>;
         // Seed is a 64-byte secret, encoded as FIPS 203 d || z. Caller owns and clears its copy.
         [[nodiscard]] static auto from_seed(std::span<std::uint8_t const> seed) -> std::expected<Mlkem768Private,MlkemError>;
         [[nodiscard]] auto public_key() const -> std::expected<std::array<std::uint8_t,1184>,MlkemError>;

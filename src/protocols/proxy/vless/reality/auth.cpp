@@ -19,6 +19,10 @@ namespace reality {
         return *this;
     }
     auto AuthKey::view() const noexcept -> std::span<std::uint8_t const> { return valid_ ? std::span<std::uint8_t const>{bytes_} : std::span<std::uint8_t const>{}; }
+    auto AuthKey::clone() const -> std::expected<AuthKey,AuthError> {
+        if (!valid_) return std::unexpected(AuthError::invalid_state);
+        return AuthKey(std::span<std::uint8_t const,32>{bytes_});
+    }
     auto AuthKey::derive(crypto::X25519Private const& own,std::span<std::uint8_t const> peer,std::span<std::uint8_t const> random)
             -> std::expected<AuthKey,AuthError> {
             if (random.size()!=32) return std::unexpected(AuthError::invalid_hello);
@@ -40,6 +44,28 @@ namespace reality {
         Clean clean_mac{*mac};
         auto matches=crypto::constant_time_equal(*mac,fields->signature);
         if (!matches) return std::unexpected(AuthError::authentication_failed);
+        return {};
+    }
+    auto AuthKey::verify_certificate_mldsa65(std::span<std::uint8_t const> der,
+        crypto::Mldsa65Public const& verify_key, std::span<std::uint8_t const> client_hello,
+        std::span<std::uint8_t const> server_hello) const -> std::expected<void,AuthError> {
+        if (!valid_) return std::unexpected(AuthError::invalid_state);
+        if (client_hello.empty() || server_hello.empty()) return std::unexpected(AuthError::invalid_hello);
+        auto fields=tls::ed25519_certificate_fields(der);
+        if (!fields || !fields->mldsa65_extension) return std::unexpected(AuthError::invalid_certificate);
+        auto mac=crypto::hmac(crypto::Hash::sha512,bytes_,fields->public_key);
+        if (!mac) return std::unexpected(AuthError::cryptographic_failure);
+        Clean clean_mac{*mac};
+        if (!crypto::constant_time_equal(*mac,fields->signature))
+            return std::unexpected(AuthError::authentication_failed);
+        std::array<std::span<std::uint8_t const>,3> parts{
+            std::span<std::uint8_t const>{fields->public_key}, client_hello, server_hello
+        };
+        auto extra_mac=crypto::hmac_parts(crypto::Hash::sha512,bytes_,parts);
+        if (!extra_mac) return std::unexpected(AuthError::cryptographic_failure);
+        Clean clean_extra{*extra_mac};
+        if (!verify_key.verify(*extra_mac,*fields->mldsa65_extension))
+            return std::unexpected(AuthError::authentication_failed);
         return {};
     }
     auto seal_client_hello(std::span<std::uint8_t const> hello,crypto::X25519Private const& ephemeral,

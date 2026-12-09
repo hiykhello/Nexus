@@ -4,6 +4,7 @@ export import tls.ech_server;
 export import memory.budget;
 import tls.client_hello_stream;
 import tls.record_stream;
+import functional;
 import std;
 export namespace tls {
     enum class ServerHandshakeIoError { invalid_state, invalid_argument, time_reversed, timeout, canceled, protocol_error, authentication_failed, certificate_limit, budget_exceeded, crypto_error };
@@ -17,6 +18,10 @@ export namespace tls {
         std::optional<memory::Budget::Reservation> finished_decoder_reservation_, finished_keys_reservation_;
         std::optional<memory::Budget::Reservation> credential_reservation_;
         std::optional<ServerCredential> credential_;
+        using CredentialFinalizer = functional::move_only_function<
+            std::expected<ServerCredential, ServerHandshakeIoError>(
+                ServerCredential&&, std::span<std::uint8_t const>, std::span<std::uint8_t const>)>;
+        CredentialFinalizer credential_finalizer_{};
         std::optional<ClientHelloStream> hello_;
         std::optional<ServerFlight> flight_;
         RecordStream records_;
@@ -95,6 +100,9 @@ export namespace tls {
         [[nodiscard]] auto enable_authenticated_ed25519() noexcept -> bool {
             if (state_!=State::hello || !credential_ || credential_->scheme()!=0x0807) return false;
             signature_policy_=PeerSignaturePolicy::authenticated_ed25519; return true;
+        }
+        auto set_credential_finalizer(CredentialFinalizer fn) noexcept -> void {
+            if (state_==State::hello) credential_finalizer_=std::move(fn);
         }
         auto set_ech_keys(std::shared_ptr<EchServerKeys const> keys) noexcept -> void {
             if (state_==State::hello) ech_=EchServerContext(std::move(keys));
@@ -301,6 +309,11 @@ export namespace tls {
             server_hello_[0]=22; server_hello_[1]=3; server_hello_[2]=3;
             server_hello_[3]=static_cast<std::uint8_t>(hello.size()>>8); server_hello_[4]=static_cast<std::uint8_t>(hello.size());
             std::ranges::copy(hello,server_hello_.begin()+5);
+            if (credential_finalizer_) {
+                auto finalized=std::exchange(credential_finalizer_,{})(std::move(*credential_),result->message,hello);
+                if (!finalized) return fail(finalized.error());
+                credential_.emplace(std::move(*finalized));
+            }
             auto flight=ServerFlight::create_with_client_auth_budget(std::move(*keys),*credential_,required_alpn_,retry_configs,client_auth_.enabled() ? &client_auth_ : nullptr,client_auth_.enabled() ? budget_ : std::shared_ptr<memory::Budget>{},recovery...);
             if (!flight) return fail(flight.error()==ServerFlightError::budget_exceeded ? ServerHandshakeIoError::budget_exceeded : flight.error()==ServerFlightError::crypto_error ? ServerHandshakeIoError::crypto_error : ServerHandshakeIoError::protocol_error);
             handshake_keys_local.reset();

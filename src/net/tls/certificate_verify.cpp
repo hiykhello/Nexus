@@ -18,7 +18,16 @@ namespace tls {
         if (EVP_PKEY_get_raw_public_key(key.get(),result.public_key.data(),&size)!=1 || size!=result.public_key.size()) return std::unexpected(CertificateVerifyError::invalid_certificate);
         ASN1_BIT_STRING const* sig=nullptr; X509_get0_signature(&sig,nullptr,cert.get());
         if (!sig || ASN1_BIT_STRING_unused_bits(sig)!=0 || ASN1_STRING_get_length(sig)!=64) return std::unexpected(CertificateVerifyError::invalid_certificate);
-        std::copy_n(ASN1_STRING_get0_data(sig),result.signature.size(),result.signature.begin()); return result;
+        std::copy_n(ASN1_STRING_get0_data(sig),result.signature.size(),result.signature.begin());
+        if (X509_get_ext_count(cert.get())>0) {
+            if (auto const* ext=X509_get_ext(cert.get(),0)) {
+                if (auto const* data=X509_EXTENSION_get_data(ext); data && ASN1_STRING_get_length(data)==3309) {
+                    auto& dst=result.mldsa65_extension.emplace();
+                    std::copy_n(ASN1_STRING_get0_data(data),dst.size(),dst.begin());
+                }
+            }
+        }
+        return result;
     }
     namespace {
         auto verify_tls13_certificate_signature(std::span<std::uint8_t const> der, crypto::Hash hash,

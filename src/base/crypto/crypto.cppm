@@ -82,6 +82,8 @@ export namespace crypto {
     };
     [[nodiscard]] auto hmac(Hash hash, std::span<std::uint8_t const> key,
                             std::span<std::uint8_t const> input) -> std::expected<Bytes, Error>;
+    [[nodiscard]] auto hmac_parts(Hash hash, std::span<std::uint8_t const> key,
+                                  std::span<std::span<std::uint8_t const> const> parts) -> std::expected<Bytes, Error>;
     [[nodiscard]] auto constant_time_equal(std::span<std::uint8_t const> a, std::span<std::uint8_t const> b) noexcept -> bool;
     // NaCl-compatible one-time authenticator. The key must never authenticate
     // two messages; protocols derive a fresh key from their unique nonce.

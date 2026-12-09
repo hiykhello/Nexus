@@ -13,8 +13,10 @@ module;
 #include <openssl/hkdf.h>
 #include <openssl/hmac.h>
 #include <openssl/mem.h>
+#include <openssl/mldsa.h>
 #include <openssl/mlkem.h>
 #include <openssl/nid.h>
+#include <openssl/obj.h>
 #include <openssl/pem.h>
 #include <openssl/rand.h>
 #include <openssl/rsa.h>
@@ -56,6 +58,12 @@ export namespace boringssl {
     using ::ASN1_INTEGER_set_uint64;
     using ::ASN1_BIT_STRING;
     using ::ASN1_BIT_STRING_unused_bits;
+    using ::ASN1_OBJECT;
+    using ::ASN1_OBJECT_free;
+    using ::ASN1_OCTET_STRING;
+    using ::ASN1_OCTET_STRING_free;
+    using ::ASN1_OCTET_STRING_new;
+    using ::ASN1_OCTET_STRING_set;
     using ::ASN1_STRING_get0_data;
     using ::ASN1_STRING_get_length;
     using ::BIGNUM;
@@ -178,6 +186,15 @@ export namespace boringssl {
     using ::HMAC_Final;
     using ::HMAC_Init_ex;
     using ::HMAC_Update;
+    using ::MLDSA65_generate_key;
+    using ::MLDSA65_marshal_public_key;
+    using ::MLDSA65_parse_public_key;
+    using ::MLDSA65_private_key;
+    using ::MLDSA65_private_key_from_seed;
+    using ::MLDSA65_public_from_private;
+    using ::MLDSA65_public_key;
+    using ::MLDSA65_sign;
+    using ::MLDSA65_verify;
     using ::MLKEM768_decap;
     using ::MLKEM768_encap;
     using ::MLKEM768_generate_key;
@@ -187,6 +204,7 @@ export namespace boringssl {
     using ::MLKEM768_private_key_from_seed;
     using ::MLKEM768_public_from_private;
     using ::MLKEM768_public_key;
+    using ::OBJ_txt2obj;
     using ::OPENSSL_cleanse;
     using ::OPENSSL_free;
     using ::PEM_bytes_read_bio;
@@ -221,9 +239,16 @@ export namespace boringssl {
     using ::X509_VERIFY_PARAM_set_hostflags;
     using ::X509_VERIFY_PARAM_set_purpose;
     using ::X509_VERIFY_PARAM_set_time_posix;
+    using ::X509_add_ext;
     using ::X509_check_private_key;
+    using ::X509_EXTENSION;
+    using ::X509_EXTENSION_create_by_OBJ;
+    using ::X509_EXTENSION_free;
+    using ::X509_EXTENSION_get_data;
     using ::X509_free;
     using ::X509_get0_signature;
+    using ::X509_get_ext;
+    using ::X509_get_ext_count;
     using ::X509_get_key_usage;
     using ::X509_get_pubkey;
     using ::X509_verify_cert;

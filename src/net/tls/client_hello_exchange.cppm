@@ -39,6 +39,8 @@ export namespace tls {
             std::span<const std::uint8_t> first, retry, second;
         };
         [[nodiscard]] auto hello_transcript() const noexcept -> HelloTranscript;
+        [[nodiscard]] auto current_hello_wire() const noexcept -> std::span<std::uint8_t const> { return current_wire_; }
+        [[nodiscard]] auto server_hello_wire() const noexcept -> std::span<std::uint8_t const> { return server_wire_; }
         [[nodiscard]] auto can_start() const noexcept -> bool;
         [[nodiscard]] auto can_receive() const noexcept -> bool;
         [[nodiscard]] auto awaiting_retry_output() const noexcept -> bool;

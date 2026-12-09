@@ -24,18 +24,25 @@ export namespace tls {
             std::is_nothrow_move_constructible_v<T>;
     private:
         struct Operations {
-            CertificateVerifier (*release)(void*);
+            CertificateVerifier (*release)(void*, std::span<std::uint8_t const>, std::span<std::uint8_t const>);
             void (*destroy)(void*) noexcept;
             void (*move)(void*,void*) noexcept;
         };
         alignas(std::max_align_t) std::byte storage_[inline_capacity];
         Operations const* operations_=nullptr;
-        template<class T> using Holder=std::conditional_t<stores_inline<T>,T,CertificateVerifier>;
+        template<class T> static constexpr bool binds_hellos =
+            requires(T&& v, std::span<std::uint8_t const> ch, std::span<std::uint8_t const> sh) {
+                { std::move(v).bind_hellos(ch, sh) } -> std::convertible_to<CertificateVerifier>;
+            };
+        template<class T> using Holder=std::conditional_t<stores_inline<T> || binds_hellos<T>, T, CertificateVerifier>;
         template<class T> static auto object(void* p) noexcept -> T* {
             return std::launder(reinterpret_cast<T*>(p));
         }
-        template<class T> static auto release(void* p) -> CertificateVerifier {
-            return CertificateVerifier(std::move(*object<Holder<T>>(p)));
+        template<class T> static auto release(void* p, std::span<std::uint8_t const> ch, std::span<std::uint8_t const> sh) -> CertificateVerifier {
+            if constexpr (binds_hellos<Holder<T>>)
+                return std::move(*object<Holder<T>>(p)).bind_hellos(ch, sh);
+            else
+                return CertificateVerifier(std::move(*object<Holder<T>>(p)));
         }
         template<class T> static auto destroy(void* p) noexcept -> void { std::destroy_at(object<Holder<T>>(p)); }
         template<class T> static auto move(void* to,void* from) noexcept -> void {
@@ -62,7 +69,8 @@ export namespace tls {
             return *this;
         }
         template<class F,class T=std::decay_t<F>>
-            requires (!std::same_as<T,PendingCertificateVerifier> && std::is_constructible_v<CertificateVerifier,F>)
+            requires (!std::same_as<T,PendingCertificateVerifier> &&
+                (std::is_constructible_v<CertificateVerifier,F> || (binds_hellos<T> && stores_inline<T>)))
         PendingCertificateVerifier(F&& f) {
             if constexpr (std::is_pointer_v<T> || std::is_member_pointer_v<T> || detail::nullable_callable<T>)
                 if (f==nullptr) return;
@@ -76,9 +84,10 @@ export namespace tls {
         auto operator=(std::nullptr_t) noexcept -> PendingCertificateVerifier& { reset(); return *this; }
         ~PendingCertificateVerifier() { reset(); }
         explicit operator bool() const noexcept { return operations_!=nullptr; }
-        [[nodiscard]] auto release() -> CertificateVerifier {
+        [[nodiscard]] auto release(std::span<std::uint8_t const> client_hello = {},
+            std::span<std::uint8_t const> server_hello = {}) -> CertificateVerifier {
             if (!operations_) return {};
-            auto result=operations_->release(storage_); reset(); return result;
+            auto result=operations_->release(storage_, client_hello, server_hello); reset(); return result;
         }
     };
     struct ClientHelloAuthentication {
