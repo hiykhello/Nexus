@@ -6,8 +6,7 @@ import corosio;
 import cli.tools_fetch;
 import http.header;
 import http.rule_fetch_connection;
-import hysteria2.transport_options;
-import masque.client_session;
+import quic.http3_client;
 import net.packet_stream_socket;
 import platform.ip_address;
 import platform.socket_options;
@@ -37,7 +36,7 @@ export namespace cli::fetch {
                     ~StopGuard() { c.request_stop(); }
                 } guard{client};
 
-                if (!co_await client.wait_http_ready(deadline)) {
+                if (!co_await client.wait_ready(deadline)) {
                     res = std::unexpected("HTTP/3 handshake failed or timed out");
                     co_return capy::results<>{};
                 }
@@ -52,7 +51,7 @@ export namespace cli::fetch {
                 }
                 constexpr std::size_t kMaxBytes = 16 * 1024 * 1024;
                 if (opts.method == "POST") {
-                    masque::HttpPost post_body{content_type,
+                    quic::Http3Post post_body{content_type,
                         {reinterpret_cast<std::uint8_t const*>(opts.body.data()), opts.body.size()}};
                     auto reply = co_await client.post(url.target, post_body, kMaxBytes, deadline);
                     if (!reply) {
@@ -92,7 +91,7 @@ export namespace cli::fetch {
                     co_return true;
                 };
                 auto reply = co_await client.get_response(url.target, kMaxBytes, deadline, extra,
-                    true, true, masque::HttpBodySink{sink}, masque::HttpHeaderSink{observe});
+                    true, true, quic::Http3BodySink{sink}, quic::Http3HeaderSink{observe});
                 if (!reply) {
                     res = std::unexpected("HTTP/3 GET request failed or status rejected");
                     co_return capy::results<>{};
@@ -125,11 +124,11 @@ export namespace cli::fetch {
         out.resolved_ip = h3_detail::format_ep_ip(peer);
 
         auto rem_ms = std::max<std::int64_t>(500, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count());
-        hysteria2::TransportOptions topts{
+        quic::TransportOptions topts{
             .handshake_timeout = std::chrono::milliseconds(rem_ms),
             .idle_timeout = std::chrono::milliseconds(std::max<std::int64_t>(10000, rem_ms)),
         };
-        auto profile = masque::ClientProfile::for_http(tls_profile.profile(), url.authority, topts, tls_profile.fingerprint(), nullptr);
+        auto profile = quic::Http3ClientProfile::create(tls_profile.profile(), url.authority, std::move(topts), tls_profile.fingerprint(), nullptr);
 
         if (server && outbound_idx != 0) {
             auto lease = server->acquire_session();
@@ -143,7 +142,7 @@ export namespace cli::fetch {
             auto conn_res = co_await tunnel->connect_until(net::packet_peer_address(peer), conn_dl);
             if (conn_res != relay::PacketConnectResult::connected)
                 co_return std::unexpected("HTTP/3 outbound datagram tunnel connection failed");
-            masque::Client<net::PacketStreamSocket<relay::PacketTunnel>> client(io, profile);
+            quic::Http3Client<net::PacketStreamSocket<relay::PacketTunnel>> client(io, profile);
             if (!client.socket().attach(*tunnel, tunnel->transport(), peer))
                 co_return std::unexpected("HTTP/3 outbound packet peer is invalid");
             if (!co_await client.socket().prepare(conn_dl))
@@ -155,7 +154,7 @@ export namespace cli::fetch {
             co_return result;
         }
 
-        masque::Client<corosio::udp_socket> client(io, profile);
+        quic::Http3Client<corosio::udp_socket> client(io, profile);
         platform::SocketBinding binding{};
         std::error_code ec;
         auto st = client.start(peer, &binding, nullptr, {}, deadline, &ec);

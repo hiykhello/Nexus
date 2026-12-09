@@ -2,11 +2,10 @@ module cli.rule_fetch_h3;
 import std;
 import cli.rule_fetch_response;
 import http.header;
-import masque.client_session;
+import quic.http3_client;
 import net.packet_stream_socket;
 import relay;
 import quic.ech_config;
-import hysteria2.transport_options;
 import platform.socket_options;
 import tls.profiles;
 import capy;
@@ -23,13 +22,13 @@ namespace cli::rule_fetch {
         template<class Socket>
         struct Carrier {
             std::unique_ptr<Http3Tunnel> tunnel;
-            masque::ClientProfile profile;
-            masque::Client<Socket> client;
+            quic::Http3ClientProfile profile;
+            quic::Http3Client<Socket> client;
 
-            Carrier(Http3Dial const& dial,std::string_view authority,hysteria2::TransportOptions options,
-                std::shared_ptr<masque::HttpTicketCache> tickets,std::unique_ptr<Http3Tunnel> route={})
+            Carrier(Http3Dial const& dial,std::string_view authority,quic::TransportOptions options,
+                std::shared_ptr<quic::Http3TicketCache> tickets,std::unique_ptr<Http3Tunnel> route={})
                 :tunnel(std::move(route)),
-                 profile(masque::ClientProfile::for_http(dial.tls.profile(),authority,options,dial.tls.fingerprint(),
+                 profile(quic::Http3ClientProfile::create(dial.tls.profile(),authority,std::move(options),dial.tls.fingerprint(),
                      std::move(tickets))),
                  client(dial.context,profile) {}
         };
@@ -120,27 +119,27 @@ namespace cli::rule_fetch {
         }
         [[nodiscard]] auto idle() const noexcept -> bool {return !active_;}
         [[nodiscard]] auto obsolete() const noexcept -> bool {
-            return idle() && (stopped_ || !visit([](auto const& client){return client.reusable_http();}));
+            return idle() && (stopped_ || !visit([](auto const& client){return client.reusable();}));
         }
         [[nodiscard]] auto accepts(std::uint16_t port) const noexcept -> bool {
             return port==port_ && !stopped_ && active_<4 &&
-                visit([](auto const& client){return client.can_submit_http();});
+                visit([](auto const& client){return client.can_submit();});
         }
         auto ready(Clock::time_point deadline) -> capy::task<bool> {
             if (stopped_) co_return false;
             Registration use(*this);
-            co_return co_await visit([deadline](auto& client){return client.wait_http_ready(deadline);});
+            co_return co_await visit([deadline](auto& client){return client.wait_ready(deadline);});
         }
         [[nodiscard]] auto retryable(Clock::time_point deadline) const noexcept -> bool {
-            return visit([deadline](auto const& client){return client.retryable_http_handshake(deadline);});
+            return visit([deadline](auto const& client){return client.retryable_handshake(deadline);});
         }
         auto request(Transfer transfer) -> capy::task<TransferResult> {
             if (stopped_) co_return std::unexpected("HTTP/3 connection closed");
             Registration use(*this);
-            auto observe=transfer.headers ? std::optional<masque::HttpHeaderSink>{*transfer.headers} : std::nullopt;
+            auto observe=transfer.headers ? std::optional<quic::Http3HeaderSink>{*transfer.headers} : std::nullopt;
             auto response=co_await visit([&](auto& client) {
                 return client.get_response(transfer.target,transfer.maximum,transfer.deadline,transfer.extra_fields,
-                    transfer.policy.conditional,transfer.policy.redirect,masque::HttpBodySink{transfer.sink},observe);
+                    transfer.policy.conditional,transfer.policy.redirect,quic::Http3BodySink{transfer.sink},observe);
             });
             auto stop=co_await capy::this_coro::stop_token;
             if (!response || stop.stop_requested() || Clock::now()>=transfer.deadline)
@@ -153,8 +152,8 @@ namespace cli::rule_fetch {
     Http3Pool::~Http3Pool(){stop();}
 
     auto Http3Pool::ensure_tickets() -> void {
-        if constexpr (masque::http_ticket_recovery) {
-            if (!tickets_) tickets_=std::make_shared<masque::HttpTicketCache>();
+        if constexpr (quic::http3_ticket_recovery) {
+            if (!tickets_) tickets_=std::make_shared<quic::Http3TicketCache>();
         }
     }
 
@@ -204,7 +203,7 @@ namespace cli::rule_fetch {
         }
 
         auto request_through_proxy(std::array<std::shared_ptr<Http3Connection>,2>& connections,
-            std::shared_ptr<masque::HttpTicketCache> const& tickets,hysteria2::TransportOptions options,
+            std::shared_ptr<quic::Http3TicketCache> const& tickets,quic::TransportOptions options,
             Http3Dial dial,std::unique_ptr<Http3Tunnel> route,corosio::endpoint peer,quic::EchConfig const* ech_cfg,
             Clock::time_point connect_by,Transfer transfer) -> capy::task<Attempt> {
             auto& tunnel=*route->tunnel;
@@ -258,7 +257,7 @@ namespace cli::rule_fetch {
             auto connect_by=dial.connect_deadline;
             if (index+1<endpoints->size() && connect_by-now>200ms)
                 connect_by=now+std::min((connect_by-now)/2,Clock::duration(500ms));
-            hysteria2::TransportOptions options{
+            quic::TransportOptions options{
                 .handshake_timeout=std::chrono::ceil<std::chrono::milliseconds>(connect_by-now),
                 .idle_timeout=std::max(30000ms,std::chrono::ceil<std::chrono::milliseconds>(transfer.deadline-now)),
                 .max_udp_payload_size=dial.max_udp_payload,.disable_path_mtu_discovery=dial.disable_pmtu

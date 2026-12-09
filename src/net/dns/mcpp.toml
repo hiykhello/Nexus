@@ -6,8 +6,7 @@ version = "0.1.0"
 nexus-pgo-plugin = { path = "../../../mcpp/pgo-plugin", host-module = true }
 
 # DNS models and query transport depend only on net-core and policy (zero proxy
-# dependencies in base/DoU/DoT/DoH/DoQ/FakeIP/DHCP/mDNS; DoH3 optionally reuses
-# masque-client via feature-dep).
+# dependencies across all features, including DoH3 and FakeIP).
 [dependencies]
 net-core = { path = "../core" }
 policy = { path = "../rules" }
@@ -19,7 +18,7 @@ platform = { path = "../../base/platform" }
 [features]
 tls-query = { implies = ["net-core/tls"], sources = ["tls_query.cpp", "!tls_query_disabled.cpp"] }
 https-query = { implies = ["net-core/http1-tls-client", "net-core/http2-client"], sources = ["doh_exchange.cppm", "doh_pool.cppm", "https_pool.cppm", "doh_pool.cpp", "https_query.cpp", "!https_query_disabled.cpp"] }
-https3-query = { implies = ["https-query", "quic-query"], defines = ["NEXUS_DNS_DOH3"], sources = ["doh3_pool.cpp"] }
+https3-query = { implies = ["https-query", "quic-query", "net-core/http3-client"], defines = ["NEXUS_DNS_DOH3"], sources = ["doh3_pool.cpp"] }
 quic-query = { implies = ["net-core/quic-tls-client", "net-core/quic-shared-port"], sources = ["quic_query_app.cppm", "quic_query_runtime.cppm", "quic_query.cpp", "!quic_query_disabled.cpp"] }
 quic-query-resumption = { implies = ["quic-query", "net-core/quic-resumption-client"], sources = ["quic_query_resumption.cpp", "!quic_query.cpp"] }
 fakeip = { defines = ["NEXUS_DNS_FAKEIP"], sources = [
@@ -33,12 +32,6 @@ test-dns-lifetime = { defines = ["NEXUS_TEST_DNS_RECEIVE"] }
 test-fakeip = { defines = ["NEXUS_TEST_FAKEIP"] }
 dhcp = { sources = ["dhcp_upstream.cppm", "dhcp_upstream.cpp", "dhcp_upstream_posix.cpp", "dhcp_upstream_windows.cpp"] }
 mdns = { sources = ["mdns.cppm", "mdns.cpp"] }
-
-[feature-deps.fakeip]
-protocols = { path = "../../protocols" }
-
-[feature-deps.https3-query]
-protocols = { path = "../../protocols", features = ["masque-client"] }
 
 [build]
 sources = [

@@ -114,6 +114,13 @@ http3-core = { implies = ["quic-core"], sources = ["../../../3rdparty/modules/ng
 quic-native-memory = { implies = ["http3-core", "quic-transport"], sources = ["../quic/native_memory.cppm"] }
 quic-shared-port = { implies = ["quic-transport", "datagram-driver"], sources = ["../quic/cid_registry.cppm", "../quic/endpoint_path.cppm", "../quic/pmtud_native.cppm", "../quic/datagram_session.cppm", "../quic/datagram_port.cppm"] }
 quic-retry = { implies = ["quic-shared-port"], sources = ["../quic/retry_token.cppm", "../quic/retry_packet.cppm", "../quic/retry_admission.cppm"] }
+http3-client = { implies = ["quic-tls-client", "quic-shared-port", "quic-native-memory"], sources = [
+    "../quic/transport_options.cppm",
+    "../quic/http3_session.cppm",
+    "../quic/http3_client_profile.cppm", "../quic/http3_client_profile.cpp",
+    "../quic/http3_client_hooks.cppm",
+    "../quic/http3_client.cppm",
+] }
 
 [feature-deps.tls]
 crypto = { path = "../../base/crypto", features = ["ecdh", "hpke"] }

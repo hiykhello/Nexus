@@ -215,9 +215,43 @@ def check_assignable_defines() -> None:
     print("assignable [defines.<MACRO>] & iOS target defaults ok (7 core macros)")
 
 
+def check_layer2_proxy_isolation() -> None:
+    forbidden = {"protocols", "relay-runtime", "app-config", "app-provider", "nexus"}
+    layer2_manifests = (
+        "src/net/core/mcpp.toml",
+        "src/net/rules/mcpp.toml",
+        "src/net/tun/mcpp.toml",
+        "src/net/dns/mcpp.toml",
+    )
+    for manifest in layer2_manifests:
+        data = tomllib.loads((ROOT / manifest).read_text(encoding="utf-8"))
+        deps = set(data.get("dependencies", {}).keys())
+        for feat_deps in data.get("feature-deps", {}).values():
+            if isinstance(feat_deps, dict):
+                deps.update(feat_deps.keys())
+        for target_cfg in data.get("target", {}).values():
+            if not isinstance(target_cfg, dict):
+                continue
+            deps.update(target_cfg.get("dependencies", {}).keys())
+            for feat_deps in target_cfg.get("feature-deps", {}).values():
+                if isinstance(feat_deps, dict):
+                    deps.update(feat_deps.keys())
+        leaked = sorted(deps & forbidden)
+        if leaked:
+            raise SystemExit(f"{manifest}: Layer 2 package must not depend on proxy/app packages: {leaked}")
+    proc = subprocess.run(
+        ["mcpp", "why", "defines", "--offline", "--locked"],
+        cwd=ROOT / "tests/net-core-consumer", check=True, capture_output=True, text=True,
+    )
+    if "net-core NEXUS_SNIFF_INLINE_BYTES = 4096u" not in proc.stdout:
+        raise SystemExit(f"net-core-consumer override for NEXUS_SNIFF_INLINE_BYTES missing:\n{proc.stdout}")
+    print("Layer 2 proxy-free isolation ok (net-core, policy, tun, dns + net-core-consumer)")
+
+
 if __name__ == "__main__":
     check_sidecar_features()
     check_assignable_defines()
+    check_layer2_proxy_isolation()
     check_subproject_opt_profiles()
     check_index_descriptors()
     check_portable_sources()

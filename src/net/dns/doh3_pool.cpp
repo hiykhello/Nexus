@@ -5,8 +5,7 @@ import dns.doh_exchange;
 import dns.input_budget;
 import dns.quic_query;
 import dns.response_match;
-import hysteria2.transport_options;
-import masque.client_session;
+import quic.http3_client;
 import platform.socket_options;
 import capy;
 import corosio;
@@ -49,14 +48,14 @@ namespace dns {
 
         template<class Socket>
         struct Carrier {
-            masque::ClientProfile tls;
-            masque::Client<Socket> client;
+            quic::Http3ClientProfile tls;
+            quic::Http3Client<Socket> client;
 
             Carrier(Io& io,Https3Profile const& profile,Endpoint endpoint)
-                :tls(masque::ClientProfile::for_http(profile.identity,
+                :tls(quic::Http3ClientProfile::create(profile.identity,
                      endpoint.port()==443 ? profile.identity.server_name :
                      profile.identity.server_name+':'+std::to_string(endpoint.port()),
-                     hysteria2::TransportOptions{
+                     quic::TransportOptions{
                          .handshake_timeout=profile.connect_timeout,
                          .max_udp_payload_size=profile.route ? std::optional<std::size_t>{1200} : std::nullopt,
                          .disable_path_mtu_discovery=bool(profile.route)})),
@@ -125,12 +124,12 @@ namespace dns {
             [[nodiscard]] auto idle() const noexcept -> bool {return !active_;}
             [[nodiscard]] auto evict(Clock::time_point now) const noexcept -> bool {
                 return idle() && (stopped_ || now-last_used_>=std::chrono::seconds(15) ||
-                    (started_ && !apply([](auto const& client) {return client.reusable_http();})));
+                    (started_ && !apply([](auto const& client) {return client.reusable();})));
             }
             [[nodiscard]] auto accepts(Https3Profile const& profile,Endpoint peer,std::span<std::uint32_t const> interfaces) const noexcept -> bool {
                 if (!started_ || stopped_ || &profile!=profile_.get() || peer!=peer_ || active_>=4 ||
                     !std::ranges::contains(interfaces,interface_index_)) return false;
-                return apply([](auto const& client) {return client.can_submit_http();});
+                return apply([](auto const& client) {return client.can_submit();});
             }
 
             auto start(Io& io,std::shared_ptr<Https3Connection> owner,platform::SocketBinding const& binding,
@@ -171,15 +170,15 @@ namespace dns {
                     apply([](auto& client) {return client.run();}));
                 start_guard.launched=true;
                 started_=true;
-                if (co_await apply([until,stop](auto& client) {return client.wait_http_ready(until,stop);}))
+                if (co_await apply([until,stop](auto& client) {return client.wait_ready(until,stop);}))
                     co_return Handshake::ready;
-                co_return apply([until](auto const& client) {return client.retryable_http_handshake(until);}) ?
+                co_return apply([until](auto const& client) {return client.retryable_handshake(until);}) ?
                     Handshake::try_interface : Handshake::failed;
             }
 
             auto request(std::span<std::uint8_t const> message,Clock::time_point deadline,std::stop_token stop)
-                -> capy::task<std::expected<masque::HttpResponse,masque::HttpError>> {
-                if (stopped_) co_return std::unexpected(masque::HttpError::transport);
+                -> capy::task<std::expected<quic::Http3Response,quic::Http3Error>> {
+                if (stopped_) co_return std::unexpected(quic::Http3Error::transport);
                 Registration use(*this);
                 co_return co_await apply([&](auto& client) {
                     return client.post(profile_->path,{doh::media_type,message},doh::max_message,deadline,stop);
@@ -321,7 +320,7 @@ namespace dns {
                 auto result=co_await connection->request(*request,deadline,stop);
                 if (stop.stop_requested() || Clock::now()>=deadline) co_return std::unexpected(error());
                 if (!result) co_return std::unexpected(
-                    result.error()==masque::HttpError::response ? Error::protocol : Error::transport);
+                    result.error()==quic::Http3Error::response ? Error::protocol : Error::transport);
                 doh::detail::Body metadata(budget);
                 for (auto const& [name,value]:result->fields)
                     if (!metadata.field(name,value)) co_return std::unexpected(Error::protocol);

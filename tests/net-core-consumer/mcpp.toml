@@ -1,0 +1,15 @@
+[package]
+name = "nexus-net-core-consumer"
+version = "0.1.0"
+
+[dependencies]
+net-core = { path = "../../src/net/core", features = ["tls", "http2-client", "http3-client", "quic-sniff"], defines = { NEXUS_SNIFF_INLINE_BYTES = 4096 } }
+dns = { path = "../../src/net/dns", features = ["tls-query", "https-query", "https3-query", "quic-query", "fakeip"] }
+policy = { path = "../../src/net/rules", features = ["srs"] }
+
+[build]
+sources = []
+
+[targets.net-core-consumer]
+kind = "bin"
+main = "main.cpp"

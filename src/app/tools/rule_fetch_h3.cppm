@@ -2,7 +2,7 @@ export module cli.rule_fetch_h3;
 import std;
 export import functional;
 import cli.rule_fetch_response;
-import masque.client_session;
+import quic.http3_client;
 import platform.socket_options;
 import relay;
 import tls.profiles;
@@ -42,7 +42,7 @@ export namespace cli::rule_fetch {
 
     class Http3Pool {
         std::array<std::shared_ptr<Http3Connection>,2> connections_;
-        std::shared_ptr<masque::HttpTicketCache> tickets_;
+        std::shared_ptr<quic::Http3TicketCache> tickets_;
 
         auto find(std::uint16_t port) -> std::shared_ptr<Http3Connection>;
         auto ensure_tickets() -> void;
