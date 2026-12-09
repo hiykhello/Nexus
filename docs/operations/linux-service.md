@@ -6,10 +6,10 @@ Nexus 提供完整的独立 Linux 二进制、CLI 服务管理命令（`nexus se
 
 | 类别 | 默认系统服务路径 | 用途与清理边界 |
 | --- | --- | --- |
-| 主配置与配置目录 | `/etc/nexus/config.kdl` 或 `/etc/nexus/conf.d/` | 声明式 KDL 2.0 配置，支持 `-C <dir>` 按字典序合并 |
-| 持久状态 | `/var/lib/nexus/`（多实例用实例子目录） | 策略组手动选择（`selectors.state`）、FakeIP WAL/检查点等影响正确性的持久状态 |
-| 可丢弃缓存 | `/var/cache/nexus/`（多实例用实例子目录） | DNS 磁盘快照（`NXDNS2`）与远程规则集内容寻址缓存，可独立清理而不破坏持久状态 |
-| 运行时目录 | `/run/nexus/`（多实例用实例子目录） | 本地 IPC 控制套接字（`control.sock`）、实例独占锁与运行期状态 |
+| 主配置与配置目录 | `/etc/nexus/config.kdl`（多实例 `/etc/nexus/%i.kdl`）或 `/etc/nexus/conf.d/` | 声明式 KDL 2.0 配置，支持 `-C <dir>` 按字典序合并 |
+| 持久状态 | `/var/lib/nexus/`（多实例平级目录 `/var/lib/nexus-%i/`，`StateDirectory=nexus-%i`） | 策略组手动选择（`selectors.state`）、FakeIP WAL/检查点等影响正确性的持久状态 |
+| 可丢弃缓存 | `/var/cache/nexus/`（多实例平级目录 `/var/cache/nexus-%i/`，`CacheDirectory=nexus-%i`） | DNS 磁盘快照（`NXDN04`）与远程规则集内容寻址缓存，可独立清理而不破坏持久状态 |
+| 运行时目录 | `/run/nexus/`（多实例平级目录 `/run/nexus-%i/`，`RuntimeDirectory=nexus-%i`） | 本地 IPC 控制套接字（`control.sock`）、实例独占锁与运行期状态 |
 | 凭据文件 | `/etc/nexus/secrets/`（`0600`） | 密钥、UUID、密码与控制面 Bearer Token，严禁组/其他用户可读 |
 | 日志输出 | 默认继承 `stderr`（由 `journald` 收集） | 也可在 `log { ... }` 中显式配置轮转文件 sink 或原生 `journald` sink（`log-journald` 特性） |
 
@@ -17,11 +17,11 @@ Nexus 提供完整的独立 Linux 二进制、CLI 服务管理命令（`nexus se
 
 ## 2. `systemd` 运行与重载模型
 
-- **前台单进程运行**：`nexus run` 以前台单进程模式运行，不自行 daemonize，通过 `-D <dir>` 对齐工作数据目录，确保信号、退出码与资源回收可由 `systemd` 直接追踪。
+- **前台单进程运行**：`nexus run` 以前台单进程模式运行，不自行 daemonize；默认随附单元直接执行 `/usr/bin/nexus run --config /etc/nexus/config.kdl`（或 `%i.kdl`，自定义相对路径部署时亦可按需追加 `-D <dir>`），确保信号、退出码与资源回收可由 `systemd` 直接追踪。
 - **启动前静态校验**：通过 `nexus check --config <file>`（或 `--config-dir <dir>`）在启动或重载前验证 KDL 2.0 语法、组件引用、DAG 环、凭据权限与编译特性，防止将坏配置带入运行态。
 - **优雅热重载（`SIGHUP` 与控制面）**：支持向主进程发送 `SIGHUP` 或调用 `nexus control reload` / `POST /v1/reload` 触发热重载。新配置须完整校验与编译成功后才原子切换路由、策略组与可热更组件；涉及不可热重载边界的变更返回明确诊断（HTTP `409 restart_required`）并完整保留当前运行实例。详见[配置规范 §13](../configuration/spec.md#13-热重载与重启边界矩阵)。
 - **流量与运行诊断**：通过 `nexus control status` / `connections` / `diagnostics`、HTTP 控制面 `/v1/*` 与 OpenMetrics `/metrics` 观测运行健康状态；启用 `--traffic-stats` 时向进程发送 `SIGUSR1` 可直接向 `stderr` 输出即时流量快照。
-- **最小权限匹配**：普通代理监听模式无需任何特权；仅在启用低端口绑定、TUN、策略路由、nftables `auto-redirect` 或 `systemd-resolved` D-Bus 集成时授予对应 `AmbientCapabilities`（如 `CAP_NET_ADMIN`、`CAP_NET_BIND_SERVICE`）与 `/dev/net/tun` 访问权限，避免默认启用会隔离宿主网络命名空间的 `PrivateNetwork`。
+- **最小权限与默认单元能力**：随附的 `nexus.service` / `nexus@.service` 启用 `DynamicUser=yes`、`ProtectSystem=strict` 并默认授予 `AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_ADMIN`（及 `CapabilityBoundingSet` 同步收紧）以同时覆盖低端口监听、TUN、策略路由与 nftables `auto-redirect`，且不启用会隔离宿主网络命名空间的 `PrivateNetwork`；仅运行普通高端口代理时可在 drop-in 中进一步清空上述 capabilities。
 
 ## 3. CLI 服务管理与 Shell 补全
 

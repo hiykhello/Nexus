@@ -54,7 +54,7 @@ dns {
 
 ### 最小静态转发参考
 
-- [client.kdl](client.kdl) 与 [server.kdl](server.kdl)：演示 `tcp-forward`、`direct` 与默认路由的基础结构。
+- [client.kdl](client.kdl) 与 [server.kdl](server.kdl)：演示 `fixed-tcp`、`direct` 与默认路由的基础结构。
 
 ## 4. 常见片段参考
 
@@ -105,4 +105,4 @@ outbounds { direct "direct"; }
 routing { final "direct"; }
 ```
 
-密钥文件须为 `0600` 常规文件（16 或 32 字节标准带填充 Base64 PSK）；同一进程内同密钥监听器共享内存防重放状态，重启后不保留，详见[SS-2022 重放状态边界](../../architecture/protocols/ss2022-replay-state.md)。
+密钥文件须为 `0600` 常规文件（16 或 32 字节标准带填充 Base64 PSK）；同一进程内同密钥监听器共享内存防重放状态，重启后不保留，详见[VLESS、Trojan 与 SS-2022 架构边界](../../architecture/protocols/vless-trojan-ss.md)。

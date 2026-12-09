@@ -14,7 +14,7 @@ HTTP/1.1 及其 HTTPS 组合由 Nexus 自研，HTTP/2 与 HTTP/3 分别基于无
 
 ## 协议家族覆盖与边界
 
-全部现代代理协议（SOCKS5/Mixed、HTTP CONNECT H1/H2/H3、Shadowsocks 2022、VLESS + REALITY/Vision/XHTTP/gRPC/WS/HTTPUpgrade、Trojan、AnyTLS、Hysteria 2、TUIC v5、NaiveProxy、Snell、ShadowTLS v3、SSH）与 7 类顶层 L3 端点（WireGuard、Tailscale、OpenVPN、OpenConnect、MASQUE）均已接入双后端生产构建；过时协议（VMess、SOCKS4/4a、经典 SS AEAD、`smux-v1`）按[决策 0008](../decisions/0008-protocol-priorities-and-vmess-deprecation.md)明确排除，完整明细见[支持矩阵](../planning/proxy-kernel-support-matrix.md)。
+全部现代代理协议（SOCKS5/Mixed、HTTP CONNECT H1/H2/H3、Shadowsocks 2022、VLESS + REALITY(`ML-DSA-65`)/VLESS Encryption(`mlkem768x25519plus`)/Vision/XHTTP/gRPC/WS/HTTPUpgrade、Trojan、AnyTLS、Hysteria 2、TUIC v5、正交 `FinalMask`、NaiveProxy、Snell、ShadowTLS v3、SSH）与 7 类顶层 L3 端点（WireGuard、Tailscale、OpenVPN、OpenConnect、MASQUE）均已接入双后端生产构建；过时协议（VMess、SOCKS4/4a、经典 SS AEAD、`smux-v1`）按[决策 0008](../decisions/0008-protocol-priorities-and-vmess-deprecation.md)明确排除，完整明细见[支持矩阵](../planning/proxy-kernel-support-matrix.md)。
 
 Trojan 的 `trojan` feature 提供 TLS 1.2/1.3 上的 TCP/UDP 客户端和服务端、密码文件认证、DNS/流量上下文与混合 detour，双后端已完成双向互通、分片/合包、空包、TLS 身份拒绝、半关闭与队满恢复验证。
 
@@ -45,7 +45,7 @@ AnyTLS 的密码文件/TLS、跨业务预热/复用池、入站多逻辑流、�
 
 ## 数据面能力契约
 
-建议分别建模字节流连接、固定目标数据报会话、逐包携带目标的数据报关联、L3 包端口及长期隧道 endpoint。由 concept 表达静态组合条件，运行时选择使用 `ngcpp/proxy`（`4.1.0`）的窄 facade（已移除历史单参 `connect` 与旧 UoT/XUDP 独立存根，流连接统一经 `connect_until` / `connect_domain`，数据报/UoT/XUDP 统一经 `packet_transport()` / `connect_packets()`，并修正固定 UDP 入站与 H3 `CONNECT-UDP` 的 UoT 请求封帧），不要求全部对象支持一个巨型接口。
+建议分别建模字节流连接、固定目标数据报会话、逐包携带目标的数据报关联、L3 包端口及长期隧道 endpoint。由 concept 表达静态组合条件，运行时选择使用 `ngcpp/proxy`（`4.1.0`）的窄 facade 或热路径静态函数表（如 `UnifiedStreamSocket` 的 32 字节静态 `LowerOps` 表；流连接统一经 `connect_until` / `connect_domain`，数据报/UoT/XUDP 统一经 `packet_transport()` / `connect_packets()`，并修正固定 UDP 入站与 H3 `CONNECT-UDP` 的 UoT 请求封帧），不要求全部对象支持一个巨型接口。
 
 数据报接口必须说明边界、来源/目标、最大负载、截断、顺序、可靠性及返回路径。UDP 经流封装需要明确编码与会话策略，不能直接把包写成连续字节；只有字节流能力的出口不能声称承接任意 L3 包。
 
@@ -85,7 +85,7 @@ selector/健康策略输出当前目标出口的受控引用或快照，和实�
 
 模块提供显式注册函数，app 的编译能力清单决定启用哪些 inbound、outbound、承载、DNS、endpoint 和平台后端。注册记录含类型、方向、配置构造/校验、组件工厂及能力要求；重复类型或方向冲突明确失败。工厂注册与流量分发分开，热路径不按类型字符串反复查工厂。
 
-候选构造先解析/校验配置和引用，再检查编译能力、平台可用性与组合条件；不在反射或配置读取时打开监听、安装路由。缺失组件分别诊断未知类型、方向不支持、未编译、平台不支持、权限不足及参数冲突，不能用可选空对象静默退化。
+候选构造先解析/校验配置和引用，再检查编译能力、平台可用性与组合条件；不在配置读取阶段打开监听或安装路由。缺失组件分别诊断未知类型、方向不支持、未编译、平台不支持、权限不足及参数冲突，不能用可选空对象静默退化。
 
 依赖通过明确的构造上下文注入，按组件需要拆分 resolver、connector、route sink、logger、budget 等能力。避免可供任意查找/修改所有对象的全局服务容器，避免 callbacks 捕获生命周期更短的 registry/config。
 

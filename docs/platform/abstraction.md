@@ -21,7 +21,7 @@ Corosio 的运行时适配负责异步 I/O、执行器、取消和句柄登记�
 | 凭据与目录 | 信任根、系统秘密设施、状态/缓存目录位置 | 暴露操作系统对象给协议热路径 |
 | 服务与宿主通知 | 就绪、停止、权限交互及可选通知适配 | 在协议实现中弹 UI 或直接发送系统通知 |
 
-系统随机数统一收口于静态 BoringSSL `libcrypto`（见[决策 0007](../decisions/0007-boringssl-libcrypto-and-ktls.md)与[BoringSSL 底座](../architecture/boringssl-libcrypto.md)），不存在多套来源不明的随机服务。
+密码学随机数统一收口于静态 BoringSSL `libcrypto`（`crypto::random_bytes`，见[决策 0007](../decisions/0007-boringssl-libcrypto-and-ktls.md)与[BoringSSL 底座](../architecture/boringssl-libcrypto.md)）；平台层的非密码学控制实例 ID 等少量辅助标识直接调用操作系统 CSPRNG（如 `platform::secure_random` / `getrandom`）。
 
 ## 能力、权限与失败
 
@@ -61,7 +61,7 @@ Linux、Windows、macOS 与 Android 的 TUN 接管、防环回与恢复机制见
 
 `platform`（`src/base/platform/`）提供窄能力契约与公共值类型（`platform.ip_address`、`platform.os_fs`、`platform.process_owner`、`platform.unix_socket`、`platform.netlink_abi`、`platform.dbus_wire`、`platform.resolved_bus` 等），各平台实现按 `cfg` 分拆编译并由装配层注入，禁止与上层协议循环依赖。
 
-先实现内存/假平台，验证无真实权限时协议、路由、DNS 与网络栈核心可独立运行；随后逐项替换真实后端。验收覆盖：
+测试覆盖采用内存/假平台验证无特权下的协议、路由、DNS 与网络栈核心逻辑，并结合各真实平台后端回归验证：
 
 - 平台缺失、权限不足、宿主拒绝及优化降级得到不同诊断。
 - 借用/转移句柄各自只关闭一次，在途取消、设备撤销和停止后无残留访问。

@@ -26,10 +26,10 @@
 Nexus 仅静态链接 `libnghttp2` 核心库，绝不引入其 CLI 工具、示例服务器及其 TLS/事件循环栈。
 
 - **内存 I/O 与防重入**：驱动通过 `nghttp2_session_mem_recv2` / `nghttp2_session_mem_send2` 与纯内存字节交互，C 回调不承载协程且严禁在回调内重入 send/recv；每次会话操作由所属执行器串行化，错误统一转换为子系统 `std::expected` / 状态码，防止异常穿越 C 边界。
-- **显式流控与暂停恢复**：关闭 `nghttp2` 自动窗口更新；业务回调可对输入 DATA 发出暂停信号，待消费完成后经 `resume_input` 显式确认并归还窗口，同时通过 `ServerLimits::outbound_ack_frames` 限制输出停滞时的控制帧积压。
+- **显式流控与窗口确认**：关闭 `nghttp2` 自动窗口更新；业务消费完成 DATA 后经 `consume(StreamTicket, std::size_t)` 显式确认并归还窗口（内部配合 `nghttp2_session_resume_data` 恢复暂停输入），同时通过 `CoreLimits::outbound_ack`（默认 `64`）限制输出停滞时的控制帧积压。
 - **逐会话分配器与共享逻辑预算**：
-  - `nghttp2` 内部使用逐会话受控分配器（默认 `library_memory_bytes` 上限 4 MiB），`realloc` 保守计费旧新块并存峰值；
-  - 结合 `memory.budget`（`shared_memory_bytes`）对 `nghttp2` 活跃分配、独占响应体数组、活动流对象、请求头、TLS 记录与读写暂存实施统一逻辑额度控制，超限时返回 `budget_exceeded` 或重置对应流而不拖垮同进程其他连接；
+  - `nghttp2` 内部使用逐会话受控分配器（`CoreLimits::library_bytes` / `ClientLimits::library_bytes` 默认上限 `4 MiB`），`realloc` 保守计费旧新块并存峰值；
+  - 结合 `memory.budget`（`CoreLimits::shared_bytes` / `ClientLimits::shared_bytes` 默认 `8 MiB`）对 `nghttp2` 活跃分配、独占响应体数组、活动流对象、请求头、TLS 记录与读写暂存实施统一逻辑额度控制，超限时返回 `budget_exceeded` 或重置对应流而不拖垮同进程其他连接；
   - 分配器元数据、内核 socket 缓冲与协程帧等不可由逻辑预算直接控制的开销明确界定为排除项，不将其混同为进程总 RSS。
 - **两阶段优雅关闭**：关闭时先发送预通知 `GOAWAY`，随后以最后处理的流 ID 发送最终 `GOAWAY`，等待在途流排空后再有序完成 TLS `close_notify` 与底层套接字关闭；支持针对单流排队 `RST_STREAM` 而不干扰同连接其余活动流。
 - **生产接入范围**：已完整接入 gRPC、H2Mux、Naive H2、XHTTP H2、DoH2 与 `http-client-h2`（支持 `h2` 经自研 TLS ALPN 协商；按需裁剪 `http2` / `http2-client` feature）。

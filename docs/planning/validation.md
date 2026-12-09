@@ -48,9 +48,9 @@
 
 > **发布策略**：GitHub 上的 `v0.1.0` Draft 发布草稿保持草稿态，仅在显式人工放行后正式发布。以下检查项作为最终出包前的硬门禁：
 
-- [x] **跨平台构建门禁**：`Nexus Cross-Platform CI` 8/8 全绿（Linux x64/arm64 static musl + glibc、macOS arm64、Windows x64 Clang-MSVC、Android NDK arm64/x86_64、iOS arm64 静态库、Desktop Slint + WebUI 构建）。
+- [x] **跨平台构建门禁**：`Nexus Cross-Platform CI` 8/8 全绿（Repo Audits、Web Dashboard Lit+Vite 8、Android `arm64-v8a` APK 与单测、Windows x64 Clang-MSVC Core + Desktop Bridge、Apple Swift 6 `NexusCoreBridge` + macOS `arm64` Core、Linux `x86_64` 静态 `musl + mimalloc + io_uring/epoll` Core、Linux Desktop Slint GUI + 双 `.deb`/`.rpm`、Arch 拆分包 `nexus` + `nexus-desktop`）。
 - [x] **架构与代码洁净度门禁**：`./scripts/check-source-lines.sh` 全部手写源码 `<= 500` 行；`src/` 与 `desktop/src/` 零 OS `#if`、零 `Impl` Pimpl、零虚继承；`tests/mcpp_sidecar_isolation.py` 验证 Layer 2 `net-core` / `dns` / `rules` 100% 无代理依赖解耦。
-- [x] **现代抗封锁与后量子协议闭环**：REALITY `ML-DSA-65`、`VLESS Encryption`（`mlkem768x25519plus`）、`FinalMask`（VLESS / Trojan / AnyTLS / TUIC QUIC）与 Provider URI/Clash/sing-box/Workspace v2 全部通过双进程 E2E 与单元测试（`tests/vless_pq_finalmask_e2e.py`、`tests/provider_pq_vless_unit.cpp`、`tests/protocol/{reality_mldsa65,vless_encryption,finalmask}.cpp`）。
+- [x] **现代抗封锁与后量子协议闭环**：REALITY `ML-DSA-65`、`VLESS Encryption`（`mlkem768x25519plus`）、`FinalMask`（VLESS / Trojan / AnyTLS / TUIC QUIC）与 Provider URI/Clash/sing-box/Workspace v2 全部通过双进程 E2E、对抗性 Fuzz 回归与真实 `sing-box` 互通验证（`tests/vless_pq_finalmask_e2e.py`、`tests/provider_pq_vless_unit.cpp`、`tests/protocol/{reality_mldsa65,vless_encryption,finalmask,pq_finalmask_fuzz}.cpp`、`tests/interop_singbox_xray.py`）。
 - [x] **上游对照与弱网边界清零**：Round 1–4 全部高信号缺陷与候选项已落地（Tailscale 多 Home DERP 抖动抑制、ACME P-384 轮换、Apple NE & Android Doze 唤醒恢复、FakeIP WAL 故障回滚、无上限 SBO 嗅探）。
 - [x] **独立内核性能基线归档**：在 `docs/operations/benchmarks.md` 完成最新工具链（`llvm@23.1.6`、`capy 0.2.22`、`corosio 0.3.23`、`BoringSSL 0.1.10`）下 Nexus 自身实机吞吐、CPS、延迟与 RSS 基线核验。
 - [ ] **人工最终签核（发版前执行）**：实机核对 Linux / macOS / Windows 桌面安装包与 Android / iOS 签名包，确认 `CHANGELOG` 与 Release Notes 后将 Draft 转为正式 Release。

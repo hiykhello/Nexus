@@ -49,7 +49,7 @@
 | 总体 | [并发与多线程](architecture/concurrency.md) · [性能与资源设计](architecture/performance.md) | worker 所有权、批处理、加速通道与资源预算 |
 | 协议 | [入站、出站与协议解耦](architecture/protocols.md) | 协议家族、承载组合、数据面契约与编译裁剪 |
 | 协议 | [SOCKS5 / Mixed](architecture/protocols/socks5-mixed.md) · [VLESS / Trojan / SS-2022](architecture/protocols/vless-trojan-ss.md) · [REALITY](architecture/protocols/reality.md) | 经典与现代代理协议边界、流控与抗重放 |
-| 协议 | [SS-2022 重放状态](architecture/protocols/ss2022-replay-state.md) · [WireGuard / WARP](architecture/protocols/wireguard.md) · [Hysteria 2 / QUIC](architecture/protocols/hysteria2.md) | 数据报隧道、抗重放与 QUIC 承载 |
+| 协议 | [WireGuard / WARP](architecture/protocols/wireguard.md) · [Hysteria 2 / QUIC](architecture/protocols/hysteria2.md) | 数据报隧道与 QUIC 承载 |
 | TLS/HTTP | [自研 TLS](architecture/tls.md) · [uTLS 指纹引擎](architecture/utls-engine.md) · [TLS/QUIC 恢复](architecture/tls-resumption.md) · [QUIC 1-RTT](architecture/quic-resumption.md) | 握手引擎、单真源浏览器指纹与离线审计、PSK 与 ECH |
 | TLS/HTTP | [BoringSSL libcrypto](architecture/boringssl-libcrypto.md) · [Linux kTLS](architecture/ktls.md) | 密码原语底座与内核 TLS 零拷贝卸载 |
 | TLS/HTTP | [HTTP/HTTPS/H2](architecture/http.md) · [具名 HTTP 客户端](architecture/http-clients.md) · [HTTP 代理线规](architecture/http-proxy-spec.md) | 自研 HTTP/1.1、`nghttp2`/`nghttp3` 与 MASQUE |
@@ -58,7 +58,7 @@
 | 路由/DNS | [DNS 与乐观缓存](architecture/dns.md) · [Fake-IP 与嗅探](architecture/dns-fakeip-engine.md) | 解析视图、TTL、负缓存、乐观刷新与双向映射 |
 | 存储/运维 | [缓存与持久状态](architecture/state-and-cache.md) · [四支柱配置边界](architecture/config-boundary.md) | Core 无数据库持久化（KDL/BEVE/原子快照/WAL）与客户端 SQLite 3 WAL 配置边界 |
 | 存储/运维 | [规则集二进制格式](architecture/rule-set-format.md) | BEVE `NXRULES` 封装、`NXMM` 只读索引边界与逻辑结构 |
-| 存储/运维 | [控制面架构与安全边界](architecture/control-api.md) · [日志系统](architecture/logging.md) | 双通道信任边界、流量计数契约、预留 BEVE IPC 边界与异步日志 |
+| 存储/运维 | [控制面架构与安全边界](architecture/control-api.md) · [日志系统](architecture/logging.md) | 双通道信任边界、流量计数契约与异步日志 |
 
 ---
 
@@ -78,7 +78,7 @@
 | 分类 | 文档 | 内容 |
 | --- | --- | --- |
 | 构建 | [mcpp 工作区](build/mcpp-workspace.md) · [第三方模块封装](build/third-party-modules.md) · [QUIC 依赖](build/quic-dependencies.md) | 构建入口、离线锁与第三方模块边界 |
-| 协作 | **[Git 提交信息规范](development/commit-convention.md)** | `<module>: <concise summary>` 子系统前缀表、标题/正文规范与示例 |
+| 协作 | **[Git 提交信息规范](development/commit-convention.md)** | `<type>(<scope>): <subject>` 规范、作用域表与示例 |
 | 开发 | [C++ 编码规范](development/cpp-guidelines.md) · [文件行数规范](development/file-sizes.md) · [模块与特性策略](development/module-feature-policy.md) | 错误处理约定、基础容器选型、300/500 行规范与模块边界 |
 | 开发 | [Socket 绑定](development/socket-binding.md) · [TCP Fast Open](development/tcp-fast-open.md) · [上游问题跟踪](development/upstream-issues.md) | 底层网络细节与工具链/上游补丁边界 |
 

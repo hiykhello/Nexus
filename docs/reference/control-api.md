@@ -61,13 +61,13 @@ control socket="/run/nexus/control.sock" \
 
 | 限制项 | 数值 | 超限行为 |
 | --- | --- | --- |
-| 最大并发 HTTP/SSE 连接数 | `16` | 超出暂不 accept，等待空闲槽位 |
-| 最大并发 WebSocket 连接数 | `16` | 返回 `503 Service Unavailable` |
-| 单次 HTTP 请求总大小（头+体） | `8192` 字节（8 KiB） | `413 Payload Too Large`（`request-too-large`） |
-| 单次 HTTP 请求体 `Content-Length` | `4096` 字节（4 KiB） | `413 Payload Too Large`（`body-too-large`） |
+| 最大并发 HTTP/SSE 连接数 | `128` | 超出暂不 accept，等待空闲槽位 |
+| 最大并发 WebSocket 连接数 | `128` | 返回 `503 Service Unavailable` |
+| 单次 HTTP 请求总大小（头+体） | `64 KiB`（65536 字节） | `413 Payload Too Large`（`request-too-large`） |
+| 单次 HTTP 请求体 `Content-Length` | `64 KiB`（65536 字节） | `413 Payload Too Large`（`body-too-large`） |
 | 普通 HTTP 请求空闲超时 | `2s` | 服务端关闭连接并计入 `expired_requests` |
 | SSE 心跳保活 / 写阻塞超时 | `15s` / `30s` | 超时断开 |
-| 活动连接列表单次快照上限 | `1024` 条 | 截断至前 1024 条活跃连接 |
+| 活动连接列表单页默认上限 | `4096` 条（支持 `?cursor=&limit=` 分页，可经 `max-connections-per-page` 调整） | 返回 `total_active` 与可选 `next_cursor`，受 14 MiB JSON / 16 MiB 单连接输出上限保护 |
 
 ### 统一错误响应格式
 
@@ -109,7 +109,7 @@ control socket="/run/nexus/control.sock" \
 
 ### `GET /v1/health`
 
-返回组件级健康探针结果。`components` 包含 `listeners`、`dns`、`tun` 与 `endpoints` 四个组件对象（当所有已启用组件的 `healthy` 全为 `true` 时返回 **`200 OK`**，`status: "ok"`；任一组件异常时返回 **`503 Service Unavailable`**，`status: "degraded"`）。若实例配置了顶层 `endpoints`，可同时返回摘要数组 `endpoints[]`（结构同 [`GET /v1/endpoints`](#get-v1endpoints)）。
+返回组件级健康探针结果。`components` 包含 `listeners`、`dns`、`tun` 与 `endpoints` 四个组件对象（当所有已启用组件的 `healthy` 全为 `true` 时返回 **`200 OK`**，`status: "ok"`；任一组件异常时返回 **`503 Service Unavailable`**，`status: "degraded"`）。端点逐项摘要请查询 [`GET /v1/endpoints`](#get-v1endpoints)。
 
 ```json
 {
@@ -142,6 +142,10 @@ control socket="/run/nexus/control.sock" \
   "active_sessions": 14,
   "upload_bytes_total": "1048576",
   "download_bytes_total": "18874368",
+  "direct_upload_bytes_total": "262144",
+  "direct_download_bytes_total": "4194304",
+  "proxy_upload_bytes_total": "786432",
+  "proxy_download_bytes_total": "14680064",
   "restart_required": false,
   "restart_reasons": [],
   "components": {

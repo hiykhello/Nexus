@@ -1,6 +1,6 @@
 # 依赖与技术选型
 
-所有第三方依赖均通过 `3rdparty/mcpp-index/`、`3rdparty/patches/` 与 `mcpp.lock` 固定源码归档、SHA-256 校验和及精确补丁，统一在 **Clang（`llvm@23.1.6`）+ 静态 `libc++` + C++26 Modules** 下离线构建。
+所有 C++ 第三方依赖均通过 `3rdparty/mcpp-index/`、`3rdparty/patches/` 与 `mcpp.lock` 固定源码归档、SHA-256 校验和及精确补丁，核心统一在 **Clang（`llvm@23.1.6`，macOS/iOS 固定 `llvm@23.1.3`）+ 静态 `libc++` + C++26 Modules** 下离线构建（Linux 桌面端为匹配预编译 Slint SDK 使用 `libstdc++`）。
 
 ## 配置与规则集编码：glaze-kdl
 
@@ -28,7 +28,7 @@
   - `liburing`（`2.15.0`，`3rdparty/mcpp-index/pkgs/l/liburing.lua`）：Linux（glibc 与 musl）静态源码编译，支撑 `io_uring` 异步 I/O 与 Multishot Buffer Ring。
   - `BLAKE3`（`1.8.9`，`3rdparty/mcpp-index/pkgs/b/blake3.lua`）：用于 Shadowsocks 2022 密钥派生与数据完整性校验。
   - `argon2`（`20190702`，`3rdparty/mcpp-index/pkgs/a/argon2.lua`）：用于口令派生原语。
-  - `beman_inplace_vector`（`0.1.0`，`3rdparty/mcpp-index/pkgs/b/beman-inplace-vector.lua`）：支撑 `containers::inplace_vector<T, N>`。
+  - `beman-inplace-vector`（`0.1.0`，`3rdparty/mcpp-index/pkgs/b/beman-inplace-vector.lua`）：支撑 `containers::inplace_vector<T, N>`。
   - `mimalloc`（`3.7.2`，`3rdparty/mcpp-index/pkgs/m/mimalloc.lua`）：用于静态 Linux musl 发行产物的高性能内存分配。
 
 ## HTTP/1.1、HTTP/2 与 QUIC / HTTP/3 核心
@@ -37,10 +37,11 @@
 - **HTTP/2**：采用无网络 I/O 的 [nghttp2](https://github.com/nghttp2/nghttp2)（`1.71.0`）静态核心库，支撑 gRPC、H2Mux、Naive H2、XHTTP H2、DoH2 与 `http-client-h2`，不引入其工具/示例及其附带 TLS/事件循环依赖。详见[HTTP 架构](../architecture/http.md)。
 - **QUIC 与 HTTP/3**：采用无网络 I/O 的 [ngtcp2](https://github.com/ngtcp2/ngtcp2)（`1.26.0`）与 [nghttp3](https://github.com/ngtcp2/nghttp3)（`1.19.0`）静态核心库，配合自研 TLS 引擎与共享 UDP 传输层支撑 Hysteria 2（含独立维护的 Brutal 拥塞控制与 PMTUD 重启补丁）、TUIC v5、Naive H3、MASQUE 与 DoQ/DoH3。详见[QUIC 依赖边界](../build/quic-dependencies.md)。
 
-## 桌面端外围依赖（与独立内核解耦）
+## 桌面端与 Web 控制台外围依赖（与独立内核解耦）
 
 - **SQLite 3**（`3.55.0`，vendored 源码位于 `3rdparty/vendor/sqlite3/`，独立打包为 `desktop/sqlite3/`）：仅由桌面客户端 `nexus-desktop-bridge` 链接用于 Workspace v2 本地存储，独立内核 `nexus` 保持零数据库依赖。
 - **Slint C++ SDK**（`1.19.1`，recipe：`3rdparty/mcpp-index/pkgs/s/slint-cpp-sdk.lua`，锁定于 `desktop/mcpp.lock`）：仅导出纯 `extern "C"` Rust FFI，供 `nexus-desktop` GUI 构建。
+- **Web Dashboard**（`web/package.json`，经 `pnpm` 构建为预压缩静态资产并由 C++26 `#embed` 内置，零运行时 Node 依赖）：`lit`（`^3.3.3`）、`typescript`（`^7.0.2`）、`vite`（`8.4.2`）。
 
 ## 依赖锁定与模块封装规范
 

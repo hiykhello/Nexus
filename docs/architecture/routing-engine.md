@@ -29,9 +29,9 @@
 
 例：规则 1 为 `process=browser AND geosite=foreign → proxy`，规则 2 为 `geoip=local → direct`。即使目标同时命中本地更长前缀，也必须先判断规则 1；无法取得进程名时按该条件定义处理，而不是把浏览器归入其他用户进程。`final` 只在无规则命中后生效；目标出口不存在或不具备 TCP/UDP/L3 能力时返回错误，不隐式换出口。
 
-## MatchContext 与所有权
+## `rules::MatchInput` 与所有权
 
-每次决策创建轻量 `MatchContext`，包含网络类型、入站标识、目标端口、IP、域名来源、进程身份和当前配置代次；字段可用显式 optional，字符串/地址列表用只读 `std::span` 或 `string_view` 借用。会话或请求拥有这些字节，snapshot 拥有规则/索引；**二者须活到所有借用和异步等待结束**。嗅探缓冲复用、DNS 结果移动、热重载或协程跨线程恢复时，禁止留下悬空 view。
+每次决策构建轻量 `rules::MatchInput`（`src/net/rules/types.cppm`），包含网络类型、入站标识、目标端口、IP、域名来源、进程身份和当前配置代次；字段可用显式 optional，字符串/地址列表用只读 `std::span` 或 `string_view` 借用。会话或请求拥有这些字节，snapshot 拥有规则/索引；**二者须活到所有借用和异步等待结束**。嗅探缓冲复用、DNS 结果移动、热重载或协程跨线程恢复时，禁止留下悬空 view。
 
 目标是已准备好输入后的同步查找不分配堆内存：使用调用方提供的固定容量候选缓冲、预分配位集或分片内 scratch；溢出时以有界回退路径执行顺序匹配，不能丢规则。域名规范化、DNS 查询、正则、日志、共享指针获取及其他阶段可能分配；`span` 本身不提供线程安全或“全生命周期零分配”保证，须实测不同规则集和高水位。结果携带 rule ID、动作、出口及配置 generation，确保诊断与实际决策可关联。
 
@@ -39,7 +39,7 @@
 
 加载 KDL/BEVE → 校验版本、引用与能力 → 编译不可变规则和索引 → 比较语义/预算 → 原子发布整份 snapshot。失败保留旧代并回报错误；新请求一次性获取单个代次，不能把旧规则与新索引混用。存量连接按既定策略持有创建时的决策与 snapshot，除非显式提供可取消的重评估机制；控制面状态显示已提交 generation，而不是只报告“开始加载”。
 
-优先评估由明确的 owner 管理快照和读者生命周期；必须满足[共享所有权规范](../development/cpp-guidelines.md#共享所有权)后，才考虑使用 `std::atomic<std::shared_ptr<const Snapshot>>` 做 release-store/acquire-load。C++ 标准不保证该原子特化无锁，引用计数及析构也有开销。也可评估 epoch/RCU 或 hazard pointer：每个读者必须注册，协程跨线程挂起仍是活跃读者，旧代仅在最后借用结束后回收。监控长请求阻塞回收、限制同时存活的代次数及内存，处理 ABA、热更并发和关闭时回收；不能只原子替换裸指针后立即释放旧表。
+当前生产实现基于 `utility::atomic_shared_ptr` 发布不可变路由代次，并由每个 worker 维护本地 `WorkerRoutePin`（`src/relay/routing_context.cpp`）以 aliasing `std::shared_ptr<RouteSnapshot const>` 承载同 worker 并发会话的引用计数，消除跨核引用计数缓存行争用（详见[并发与多线程架构](concurrency.md#4-热路径无锁与分片原语)）；旧代快照在最后一个存量会话与挂起协程排空后自动回收。
 
 出站 selector 与运行期路由模式（`RuntimeRouteMode`）拥有独立的原子状态：`RuntimeRouteMode` 在 `select`、健康选路与热重载（含在线 TUN 重载）期间保持单一共享指针（仅全量监听器换代时新建代次）并同步挂载至 `endpoint_server`，跨模式切换/重启保留显式 `global-outbound`，在活动模式或全局出站变更时自动清空 DNS 与反查缓存；在启用 `hijack-dns` 的 `global`/`direct` 模式下，规则级 `route-options`、直连整形、地址/端口覆写、`sniff_override_destination` 与非劫持超时严格隔离，绝不泄漏到 `global`/`direct` 流量。配置代次发布时核验选择对象与成员仍有效，明确已建立连接是否保持原出口。规则快照与 selector 更新的线性化范围要定义，不能暗示所有控制面与网络配置一次全局原子提交。
 

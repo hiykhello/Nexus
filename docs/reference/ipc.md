@@ -125,9 +125,9 @@ NEXUS/1 ERROR\n<error-code>\n
 
 | 命令与线规参数 | 返回载荷摘要与说明 |
 | --- | --- |
-| `status` | 实例 ID（`instance`）、`control-generation`、可选 `listener-generation`、`network-generation`（Linux 链路/路由快照及双栈默认路由计数）、各监听器端口/活动数/累计字节及策略组当前选择（含引号转义）。 |
+| `status` | 实例 ID（`instance`）、`control-generation`、可选 `listener-generation`、`network-generation`（Linux 链路/路由快照及双栈默认路由计数）、组件状态（`component=listeners\|dns\|tun`）、重启标记（`restart-required=1 restart-reasons=...`）、各监听器端口/活动数/累计字节（含 `direct-upload`/`direct-download`/`proxy-upload`/`proxy-download`）及策略组当前选择（含引号转义）。 |
 | `mode [<rule\|global\|direct> [<outbound>]]` | 无参数时返回当前 `mode=... outbound=...`；带参数时切换全局路由模式（`global` 可同时指定全局出站标签；跨切换/重启保留显式 `global-outbound`，变更活动模式或全局出站时自动清空活动 DNS 缓存）。 |
-| `connections <listener> [after_id]` | 分页列出指定监听器的活动连接（单页最多 96 条并受 64 KiB 回复上限约束），返回 `next` 游标、路由字段（`route-mode`/`route-rule`/`route-target`/`outbound`）、`process-path`、`source-uid` 及 TPROXY 元数据（`transport-source`/`original-destination`/`ingress-ifindex`）。 |
+| `connections <listener> [after_id]` | 分页列出指定监听器的活动连接（单页最多 96 条并受 64 KiB 回复上限约束），返回 `next` 游标、分路径流量（`direct-upload`/`direct-download`/`proxy-upload`/`proxy-download`）、路由字段（`route-mode`/`route-generation`/`route-rule`/`route-predicate`/`route-target`/`outbound`/`outbound-index`）、`process-path`、`source-uid` 及 TPROXY 元数据（`transport-source`/`original-destination`/`ingress-ifindex`）。 |
 | `connection <id>` | 返回单个活动连接的全链路详情键值行（CLI 子命令为 `nexus control <sock> connection show <id>`）。 |
 | `close <listener> <id> [gen [instance]]` | 标记目标会话关闭并经 `TrafficRegistry::set_close_wake` 即时唤醒所属 executor（TCP worker / `TunHost` / `Hysteria2Host` / `TuicHost`）；传入 `gen` 与 `instance` 可防止跨代次或重启后误操作（不匹配返回 `stale-generation`）。 |
 | `close-any <id>` | 按连接 ID 在全部监听器中定位并关闭单个 `can-close=1` 会话。 |

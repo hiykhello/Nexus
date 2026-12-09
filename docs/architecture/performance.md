@@ -6,7 +6,7 @@
 
 同时评估吞吐、尾延迟、公平性、常驻内存、空闲开销与资源耗尽行为。优化必须保留报文、错误、关闭、取消、计数与路由语义；任何加速路径均须具备明确进入条件与可验证的常规回退路径。
 
-实现统一采用 C++26 Modules、Corosio、concept、`ngcpp/proxy` 与自研网络/TLS 协议栈，遵循[C++ 编码规范](../development/cpp-guidelines.md)。
+实现统一采用 C++26 Modules、Corosio、concept、`ngcpp/proxy` / 静态 `LowerOps` 函数表与自研网络/TLS 协议栈，关键热路径缓冲与池容量通过 `mcpp` `[defines.*]` 支持编译期调优，遵循[C++ 编码规范](../development/cpp-guidelines.md)。
 
 ## 机制与代价
 
@@ -44,7 +44,7 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
   - 管道生命周期由 RAII `PipeLease` 管理：仅当管道内零残余字节（`remaining == 0`）且读写两端均无错误（`!dirty`）时才清洁归还池中复用，否则立即关闭销毁。
   - 遇到 `EAGAIN` 时直接通过 `tcp_socket::wait(read/write)`（Corosio 独立读写等待槽）挂起等待就绪；遇到 `EINVAL` / `ENOSYS` 等后端不支持错误时，经 `drain_splice_pipe` 无损排空管道内已读数据并回退常规缓冲转发。
 - **自适应让出阈值**：连续零拷贝转发达到单轮字节预算后，通过无定时器 `YieldToExecutor`（向当前执行器 `post` 续体）主动让出事件循环。低并发场景（当前 worker 活跃会话数 `<= 32`）让出阈值取 `8 × 256 KiB`（`2 MiB`）以兼顾单流大吞吐；高并发场景（`> 32`）取 `256 KiB`（`kYieldBurst`）以保障多流公平性与尾延迟。
-- **每 Worker `DirectBufferPool` 与 `128 KiB` 转发缓冲对齐**：每个 worker 维护最多 `32` 块 `128 KiB`（`kBufferSize = 128 * 1024`）堆缓冲租约（`kIdleTtl = 500 ms`），供非 splice 直连转发（`src/relay/session_direct_relay.cpp`）与 HTTP 转发大块载荷（`src/relay/http_forward.cpp`）复用；池满时无阻塞降级至 `16 KiB` 栈缓冲。通用流转发大块池 `net.stream_relay`（`src/net/socket/stream_relay.cppm`，`4 × 128 KiB`）与 Shadowsocks 2022 缓冲池 `PooledBuffer128K`（`src/protocols/proxy/shadowsocks/corosio_client.cppm`，`16 × 128 KiB`）同步对齐至 `128 KiB` 单次 I/O 粒度，同时 Shadowsocks 稳态读写路径向底层传递 `Clock::time_point::max()` 以免除每帧定时器装卸并激活 `try_send_nonblock` / `try_recv_nonblock` 零挂起快路径（会话空闲超时仍由 worker 轮询统一接管）。
+- **每 Worker `DirectBufferPool` 与 `128 KiB` 转发缓冲对齐**：默认非 iOS 构建下每个 worker 维护最多 `32` 块 `128 KiB`（`kBufferSize = 128 * 1024`，可通过 `NEXUS_RELAY_DIRECT_BUF_BYTES` / `NEXUS_RELAY_DIRECT_POOL_CAP` 调优；iOS 默认 `32 KiB` × `4`）堆缓冲租约（`kIdleTtl = 500 ms`），供非 splice 直连转发（`src/relay/session_direct_relay.cpp`）与 HTTP 转发大块载荷（`src/relay/http_forward.cpp`）复用；池满时无阻塞降级至 `16 KiB` 栈缓冲。通用流转发大块池 `net.stream_relay`（`src/net/socket/stream_relay.cppm`，默认 `4 × 128 KiB`，可通过 `NEXUS_STREAM_RELAY_LARGE_BYTES` / `NEXUS_STREAM_RELAY_POOL_CAP` 调优）与 Shadowsocks 2022 缓冲池 `PooledBuffer128K`（`src/protocols/proxy/shadowsocks/corosio_client.cppm`，默认 `16 × 128 KiB`，可通过 `NEXUS_SS2022_POOL_BUF_BYTES` / `NEXUS_SS2022_POOL_CAP` 调优）同步对齐至 `128 KiB` 单次 I/O 粒度，同时 Shadowsocks 稳态读写路径向底层传递 `Clock::time_point::max()` 以免除每帧定时器装卸并激活 `try_send_nonblock` / `try_recv_nonblock` 零挂起快路径（会话空闲超时仍由 worker 轮询统一接管）。
 
 ## 2. 事件驱动多 Worker QUIC 与零分配 UDP 路径
 
@@ -89,7 +89,7 @@ Linux 裸 TCP 直连路径在握手与已读前缀写完后进入零拷贝 `rela
   - `platform::register_thread_reclaim_hook` 提供零堆分配的 `thread_local` 回收钩子注册表，涵盖流转发缓冲池（`src/net/socket/stream_relay.cppm`）、数据报收发 Slab（`src/net/socket/datagram_driver.cppm`）、TLS 应用 I/O 缓冲池（`src/net/tls/corosio_application_io.cppm`）、Shadowsocks 流缓冲池（`src/protocols/proxy/shadowsocks/corosio_client.cppm`）、SOCKS5 UDP 回复 scratch（`src/protocols/proxy/socks5/udp_alias_relay.cpp`）及回退 splice 管道池（`src/relay/session_splice_linux.cpp`）。
   - Worker 常规轮询按 `500 ms` TTL 清理 `DirectBufferPool` 与 `SplicePipePool`；当活跃会话清零且本地空闲池排空持续 `250 ms`（空闲稳态），或处于启动阶段切换、网络切换及内存压力回收（`apply_memory_reclaim`）时，调用 `platform::reclaim_allocator_memory(true)` 依次触发全部线程局部回收钩子，并经弱 ELF 符号 `nexus_mimalloc_collect` 执行 `mi_collect(true)` 将空闲堆页归还操作系统。
 - **静态 Linux `musl + mimalloc` 内存基线**（`mcpp/linux-musl-mimalloc/`）：
-  - `mimalloc_anchor.cpp` 通过优先于 mimalloc 自身初始化的 `constructor(100)`（`nexus_mimalloc_configure_defaults`）预设 `mi_option_allow_thp = 0`（禁用透明大页造成的 RSS 膨胀）与 `mi_option_arena_eager_commit = 0`（按需提交 arena 页面），同时保留 `MIMALLOC_*` 环境变量覆写能力；
+  - `mcpp/linux-musl-mimalloc/mimalloc-dep/src/mimalloc_anchor.cpp` 通过优先于 mimalloc 自身初始化的 `constructor(100)`（`nexus_mimalloc_configure_defaults`）预设 `mi_option_allow_thp = 0`（禁用透明大页造成的 RSS 膨胀）与 `mi_option_arena_eager_commit = 0`（按需提交 arena 页面），同时保留 `MIMALLOC_*` 环境变量覆写能力；
   - 链接阶段显式设置 `-Wl,-z,stack-size=2097152`（2 MiB musl 默认线程栈），兼顾深层异步调用链安全与多 worker 内存可控性。
 
 ## 运行时边界

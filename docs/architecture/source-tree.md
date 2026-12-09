@@ -18,7 +18,7 @@ Nexus/
 │   ├── relay/                 # Layer 4：统一转发内核与 L3 Endpoints 运行时（relay-runtime 包）
 │   └── app/                   # Layer 5：配置（app-config）、订阅/Workspace（app-provider）、控制面与 CLI/C ABI
 ├── tests/                     # 单元/夹具/E2E 验证套件与 mcpp 隔离测试
-├── mcpp/                      # 目标平台视图与嵌入式消费者包
+├── mcpp/                      # 目标平台视图、共享 PGO 构建插件（pgo-plugin/）与嵌入式消费者包
 ├── scripts/                   # 行数门禁、代码生成、Web 嵌入与多端打包脚本
 ├── desktop/                   # Linux/macOS/Windows Slint C++26 桌面端（零虚派发 / 零 Pimpl / 零 OS 宏）
 ├── android/                   # Android App 与 Kotlin CoreBridge
@@ -52,7 +52,7 @@ Nexus/
 ### Layer 3 · `src/protocols/`（协议状态机，按家族内聚）
 由 `src/protocols/mcpp.toml`（`protocols` 包）按特性按需裁剪编译，单向依赖 `net-core`、`policy` 与 `src/base/*`（仅 `vless-client` 通过 `[feature-deps.vless-client]` 按需引入 `app-config`）：
 - **`src/protocols/proxy/`**：`socks5/`、`shadowsocks/`、`uot/`、`trojan/`、`anytls/`、`shadowtls/`、`naive/`、`snell/`、`ssh/`、`hysteria2/`、`tuic/`，以及 `vless/`（其私有子协议内聚于 `vless/reality/`、`vless/encryption/`、`vless/vision/`、`vless/xudp/`）。
-- **`src/protocols/vpn/`**：`wireguard/`、`tailscale/`（含跨平台 `TunApplyWorker`）、`openvpn/`、`openconnect/`、`masque/`。
+- **`src/protocols/vpn/`**：`wireguard/`、`tailscale/`（含跨平台 `NetlinkWorker`）、`openvpn/`、`openconnect/`、`masque/`。
 - **`src/protocols/service/`**：`acme/`、`ntp/`。
 
 ### Layer 4 · `src/relay/`（转发内核与 L3 Endpoints）
@@ -68,7 +68,7 @@ Nexus/
 
 ## 三、模块解耦与跨平台约束
 
-1. **严格单向无环无嵌套 DAG**：`base/*` → `policy` / `tun` → `net-core` → `dns` / `app-config` → `protocols` → `relay-runtime` / `app-provider` → `nexus`；`src/` 下全部子包平铺于各自职责目录，零包嵌套，且 `policy`、`tun`、`net-core` 与基础 `dns` 不含任何代理协议或应用层反向依赖（由 `tls-tests`、`http2-tests`、`http2-client-tests`、`dns-tests`、`tun-tests` 直接独立依赖并持续回归守卫）。
+1. **严格单向无环无嵌套 DAG**：`base/*` → `policy` → `net-core` → `dns` / `app-config`（`tun` 独立仅依赖 `base/*`）→ `protocols`（按特性引入 `tun` / `app-config`）→ `relay-runtime` / `app-provider` → `nexus`；`src/` 下全部子包平铺于各自职责目录，零包嵌套，且 `policy`、`tun`、`net-core` 与基础 `dns` 不含任何代理协议或应用层反向依赖（由 `tls-tests`、`http2-tests`、`http2-client-tests`、`dns-tests`、`tun-tests` 直接独立依赖并持续回归守卫）。
 2. **禁止 `nexus.`/`thirdparty.` 历史模块前缀与内部直含**：所有包间交互通过 `mcpp.toml` 声明的命名模块接口完成，禁止相对路径跨包直采实现源码。
 3. **跨平台文件分拆（零业务层 `#ifdef _WIN32`）**：OS 差异统一通过 `[target.'cfg(...)'.build]` 在对应 `mcpp.toml` 中按 `*_linux.cpp` / `*_darwin.cpp` / `*_windows.cpp` / `*_posix.cpp` / `*_stub.cpp` 分拆编译；业务逻辑与协议代码只调用窄平台/TUN 模块接口，禁止散落条件宏或原语头文件。
 4. **构建与行数门禁**：任何源文件严格遵守 `./scripts/check-source-lines.sh`（硬上限 `500` 行）；所有 `mcpp.toml` 路径与构建锁定由静态校验、`mcpp --locked` 与 `tests/mcpp_sidecar_isolation.py` 守卫。

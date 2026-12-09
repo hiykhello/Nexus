@@ -1,6 +1,6 @@
 # Nexus 控制面架构与安全边界
 
-本文档阐述 Nexus 控制面（本地 IPC、HTTP/JSON、多路复用 WebSocket、嵌入式 Web 控制台与 OpenMetrics）的架构设计、信任边界、流量计数语义以及未来跨平台 BEVE IPC 草案。
+本文档阐述 Nexus 控制面（本地 IPC、HTTP/JSON、多路复用 WebSocket、嵌入式 Web 控制台与 OpenMetrics）的架构设计、信任边界与流量计数语义。
 
 > **权威协议与端点参考已独立拆分，不再在此重复维护**：
 > - **HTTP 控制面（`/v1/*`、`/v1/ws`、`/metrics`、`/ssmapi/*`、`dashboard-root`）**：见 [HTTP 控制面与 `/metrics` 参考](../reference/control-api.md)
@@ -61,17 +61,7 @@ flowchart LR
 
 ---
 
-## 4. 预留扩展方向：BEVE 二进制原生 IPC
-
-当前生产运行 `NEXUS/1` 文本线规与 HTTP/JSON + `/v1/ws` 双通道。以下为面向高吞吐内部桥接预留的 BEVE 二进制 IPC 边界约定（未替代 `NEXUS/1`）：
-
-- **帧封装**：4 字节无符号大端 payload 长度 + 恰好一条 BEVE 消息，拒绝零长与超过上限（建议 `1 MiB`）的帧，在分配内存前先校验长度，按流完整处理半帧、粘包与超时。
-- **握手与信封**：连接建立后先以 `version=0` 执行 `hello` 协商版本、实例 ID、能力位与限额；后续信封包含 `version`、`kind`（request / response / event）、连接内唯一非零 `request_id`、`operation` 与有界 payload。
-- **共享语义约束**：与 `NEXUS/1` 及 HTTP 共享同一核心调度器与授权策略；不传递原始指针或依赖未锁定 C++ 内存布局；断线后禁止盲目重试可变操作，须通过状态查询或显式幂等键确认结果。
-
----
-
-## 5. 验收基线
+## 4. 验收基线
 
 - 验证本地 IPC（Linux `SOCK_SEQPACKET` / `SO_PEERCRED`、macOS `SOCK_STREAM` / `getpeereid` + `PeerCodeSignVerifier`、Windows Named Pipe SDDL DACL）的同 UID 管理权限、`read-uid` 脱敏只读权限、`stale-generation` 保护与异常退出清理。
 - 验证 HTTP `/v1/*` 常量时间 Bearer 鉴权、CORS 白名单预检、组件级 `/v1/health`、`POST /v1/reload` 的 `409 Conflict` + `restart_required` 契约、`/v1/groups` 的 `display_name` 透传、`/v1/ws` 握手与 5s 首帧鉴权（`4401` / `1009` / `403` / `400`），以及内置控制台 CSP 与 gzip `406` 协商。

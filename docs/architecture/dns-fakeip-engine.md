@@ -29,14 +29,14 @@ Core 通过 `fakeip-crash-mode` 提供两种明确的持久保证模型：
 
 入站捕获连接时始终保留原始目的 IP/端口与来源元数据：
 - **Fake-IP 权威反查**：目的地址命中 Fake-IP 池时反查权威映射并 pin 租约，以原始域名进入有序路由。
-- **普通 IP 有界协议嗅探**：对非 Fake-IP 连接可按显式 `sniff` 规则动作执行有界协议嗅探，提取**不可信候选域名**（标记为嗅探来源，绝不与显式代理域名或 Fake-IP 混同）：
+- **普通 IP SBO 协议嗅探**：对非 Fake-IP 连接可按显式 `sniff` 规则动作执行小缓冲优化（SBO，`NEXUS_SNIFF_INLINE_BYTES` 默认内联栈缓冲，超长时按需溢出到堆）协议嗅探，提取**不可信候选域名**（标记为嗅探来源，绝不与显式代理域名或 Fake-IP 混同）：
 
 | 协议 | 提取字段 | 边界与限制 |
 | --- | --- | --- |
-| TLS ClientHello（`sniff.tls`） | 明文 SNI、ALPN | 支持跨记录有界重组与旧版握手；检测到 ECH（含 GREASE）时保留原始结果并将不可验证外层 SNI 按策略保守处理 |
+| TLS ClientHello（`sniff.tls`） | 明文 SNI、ALPN | 支持跨记录任意长度 SBO 重组与旧版握手（默认上限对齐 sing-box `sniff-max-bytes=65535`，设为 `0` 解除上限）；检测到 ECH（含 GREASE）时保留原始结果并将不可验证外层 SNI 按策略保守处理 |
 | 明文 HTTP/1.1（`sniff.http`） | `Host` 或绝对 URI authority | 校验头大小与字段上限；绝对目标与 `Host` 冲突或为数值地址时按无域名处理 |
-| UDP / QUIC | QUIC Initial 等数据报元数据 | 独立有界识别，无法解析或加密时保留原 IP 目标 |
+| UDP / QUIC（`sniff.quic`） | QUIC Initial 等数据报元数据 | 支持跨包重组（默认 `sniff-max-packets=16`，`0` 解除上限），无法解析或加密时保留原 IP 目标 |
 
-- **无损预读重放、`sniff` + `resolve` 与默认 `metadata-only`**：嗅探受字节数、报文数与绝对超时上限保护，消费的流字节或数据报在后续拨号成功后按原序精确重放一次；纯 UDP 嗅探器自动跳过 TCP 预读，服务端先发端口保留先前嗅探字段。默认仅更新路由元数据而不改写真实拨号 IP；以 IP 为目标的 TCP 连接支持 `sniff` + `resolve`（回退按 `sniffed_domain` 解析并仅在解析成功后清除 `input.ip`），仅在显式配置覆盖目标时才按嗅探域名重新解析并对所有真实候选地址复查访问策略。
+- **无损预读重放、`sniff` + `resolve` 与默认 `metadata-only`**：嗅探默认遵循与 sing-box 对齐的安全上限（`sniff-timeout-ms=300`、`sniff-max-packets=16`、`sniff-max-bytes=65535`、`sniff-max-flows=0`、`sniff-skip-ports` 默认跳过常见邮件端口，均可按配置调大或设为 `0` 取消上限），消费的流字节或数据报在后续拨号成功后按原序精确重放一次；纯 UDP 嗅探器自动跳过 TCP 预读，服务端先发端口保留先前嗅探字段。默认仅更新路由元数据而不改写真实拨号 IP；以 IP 为目标的 TCP 连接支持 `sniff` + `resolve`（回退按 `sniffed_domain` 解析并仅在解析成功后清除 `input.ip`），仅在显式配置覆盖目标时才按嗅探域名重新解析并对所有真实候选地址复查访问策略。
 
 验证覆盖见[验证体系与实机基线](../planning/validation.md#2-dns-与持久状态验证)。

@@ -4,7 +4,7 @@ Nexus 使用 `mcpp`（`>= 2026.12.9.1`）多包工作区统一组织全部 C++26
 
 ## 1. 工具链、统一优化档位与两阶段 LLVM PGO
 
-- **统一工具链与方言基线**：Clang（`llvm@23.1.6`）+ 静态链接 `libc++` + C++26 Modules（`import std;`），零 `-freflection`，工作区统一启用 `[workspace.build] dialect_cxxflags = ["-fstack-protector-strong"]` 以确保共享 `std` BMI 与全部成员 ABI 一致。
+- **统一工具链与方言基线**：核心采用 Clang（`llvm@23.1.6`，macOS/iOS 入口清单固定 `llvm@23.1.3`）+ 静态链接 `libc++` + C++26 Modules（`import std;`），零 `-freflection`；根工作区及 Linux/Android 入口清单启用 `dialect_cxxflags = ["-fstack-protector-strong"]`（Windows 入口清单设置 `dialect_cxxflags = ["-fno-modules-reduced-bmi"]`；Linux 桌面端为匹配预编译 Slint SDK 使用 `libstdc++`）。
 - **统一发布优化档位（零核心子包 `-O3` 覆写）**：所有核心成员（`src/*` 与 `3rdparty/mcpp-corosio`）均不设置单包 `-O3` 覆写。根工作区清单 `mcpp.toml` 定义以下完整档位集合，而 6 个独立跨平台入口清单 `mcpp/*/mcpp.toml` 仅声明发布档位 `release` / `size` / `speed`（其中支持 PGO 的 `linux-musl-mimalloc`、`darwin-arm64`、`windows-x64` 额外声明 `pgo-gen`，不重复声明 `dev`/`ci`/`asan`）：
   - `[workspace.profile.release]` / `[workspace.profile.size]`（默认发布档）：`opt = "z"`（`-Oz`）、`lto = true`、`strip = true`，在保持极致二进制体积的同时由两阶段 LLVM PGO 引导热路径精准内联与代码布局。
   - `[workspace.profile.pgo-gen]`（Stage 1 采样专用档，同步声明于 `mcpp.toml` 及 `mcpp/{linux-musl-mimalloc,darwin-arm64,windows-x64}/mcpp.toml`）：`opt = "z"`、`lto = false`、`strip = false`。
@@ -17,11 +17,11 @@ Nexus 使用 `mcpp`（`>= 2026.12.9.1`）多包工作区统一组织全部 C++26
 
 ## 2. 原生 `build.mcpp` 插件、工具链阶段与 `mcpp pack`
 
-Nexus 将 PGO 标志注入、GUI 源码生成、静态 musl 工具链装配与发行打包均收口至原生 C++26 `build.mcpp` 体系：
+Nexus 将 PGO 标志注入、GUI 源码生成、静态 musl 工具链装配与发行打包均收口至原生 `build.mcpp` 体系（`mcpp/pgo-plugin` 使用 `c++23`，其余主机插件与核心包使用 `c++26`）：
 
 | 组件 | 路径与模块名 | 职责 |
 | --- | --- | --- |
-| PGO 构建插件 | `mcpp/pgo-plugin/` -> `nexus.mplugin.pgo`（`host-module = true`） | 由根 `build.mcpp` 与各核心子包（含 `net-core` / `protocols` / `app-config` / `app-provider`）`build.mcpp` 共同导入；通过 `rerun_if_env_changed` 校验 `NEXUS_PGO_GENERATE` / `NEXUS_PGO_USE` 互斥性并受益于 `mcpp 2026.12.9.1+` 剔除继承 `PATH` 后的干净输出目录分桶，自动注入 `-fprofile-generate=... -fprofile-update=atomic` 或 `-fprofile-use=...` 编译与链接参数 |
+| PGO 构建插件 | `mcpp/pgo-plugin/` -> `nexus.mplugin.pgo`（`host-module = true`） | 由根 `build.mcpp`、全部 `src/**` 核心子包与 `3rdparty/mcpp-corosio/build.mcpp` 共同导入；通过 `rerun_if_env_changed` 校验 `NEXUS_PGO_GENERATE` / `NEXUS_PGO_USE` 互斥性并受益于 `mcpp 2026.12.9.1+` 剔除继承 `PATH` 后的干净输出目录分桶，自动注入 `-fprofile-generate=... -fprofile-update=atomic` 或 `-fprofile-use=...` 编译与链接参数 |
 | Slint UI 构建插件 | `desktop/slint-plugin/` -> `nexus.mplugin.slint`（`host-module = true`） | 由 `desktop/build.mcpp` 调用；解析自有索引 `slint-cpp-sdk`（`=1.19.1`）或本地 `NEXUS_SLINT_DIR`/`SLINT_DIR`，监听 `ui/**/*.slint` 与 `ui/icons/*.svg`，以 `--embed-resources=embed-files` 将界面编译为 16 个并行单元并自动配置动态库部署、rpath 与 Windows GUI subsystem |
 | Linux musl 工具链配置 | `mcpp/linux-musl-mimalloc/build.mcpp` | 通过 `[toolchain] default = { configure = "build.mcpp" }` 接入 `mcpp::phase() == "toolchain"` 阶段，探测 Alpine musl sysroot（或 `NEXUS_MUSL_TOOLCHAIN` / `NEXUS_MUSL_SYSROOT`）并合成指向 Alpine `libc++.a`、`libunwind.a` 与 `compiler-rt` 的 LLVM 23.1.6 overlay（含 `clang.cfg`/`clang++.cfg`）；普通配置阶段校验 PGO 运行时 `libclang_rt.profile.a`（`zlib` / `brotli` / `zstd` / `liburing` 均由 `3rdparty/mcpp-index` 全静态源码编译，无宿主机 C 库依赖） |
 | 原生 `mcpp pack` 与具名 runner | 根 `mcpp.toml`（`[pack]`）与根 `build.mcpp` | 声明 `[pack] include = ["docs/**", "packaging/**"]` 与 `descriptions = ["pkg-config", "cps"]`（库打包自动输出 `.pc` 与 CPS 0.15.0 描述文件）；Linux 目标上通过 `mcpp::provides_pack_format` 注册 `deb`、`rpm`、`arch` 三种原生打包格式（`mcpp::pack_program("nexus")`），将 `${mcpp.stage_dir}/bin/nexus` 交由 `scripts/package-linux-{deb,rpm,arch}.sh` 生成 `.deb`、`.rpm` 与 `.pkg.tar.zst`。同时注册 `smoke`、`ldd`、`check-lines` 具名 runner、`NEXUS_CHECK_LINES=1` 可选行限检查及 `web/dist/index.html` 嵌入式面板新鲜度校验 |
@@ -44,15 +44,15 @@ Nexus 将 PGO 标志注入、GUI 源码生成、静态 musl 工具链装配与�
 | `profile-client-only` | 精简桌面侧车档（不含服务端入站、后台守护服务与嵌入式 Web 面板） |
 | `profile-linux` | Linux 旗舰全功能配置（唯一 Linux 聚合 Profile，编译启用 `io_uring`，运行期自动探测 `io_uring -> epoll` 回退，支持 `NEXUS_IO_BACKEND=auto\|io_uring\|epoll` 覆写） |
 
-各单项协议与子系统特性（`crypto`、`tls`、`ktls`、`vless`、`ss2022`、`trojan`、`anytls`、`http2`、`http2-client`、`hy2-cli`、`tuic`、`masque-*`、`wireguard-*`、`tailscale-*`、`tun-inbound`、`dns-fakeip`、`srs`、`control-http`、`metrics-openmetrics`、`test-bins` 等）均可独立按需组合，完整支持范围见[代理内核支持矩阵](../planning/proxy-kernel-support-matrix.md)与[QUIC 依赖边界](quic-dependencies.md)。
+各单项协议与子系统特性（`crypto`、`tls`、`ktls`、`vless`、`ss2022`、`trojan`、`anytls`、`http2`、`http2-client`、`hy2-cli`、`tuic`、`masque-*`、`wireguard-*`、`tailscale-*`、`tun-inbound`、`dns-fakeip`、`srs`、`control-http`、`metrics-openmetrics` 等；测试夹具开关 `test-bins` 独立定义于 `tests/fixtures/mcpp.toml`）均可独立按需组合，完整支持范围见[代理内核支持矩阵](../planning/proxy-kernel-support-matrix.md)与[QUIC 依赖边界](quic-dependencies.md)。
 
 ### `mcpp/` 独立跨平台构建入口（6 个）
 
 - `mcpp/linux-musl-mimalloc`：全静态 `x86_64` / `aarch64` Linux `musl + mimalloc`（3.7.2，`-Wl,-z,stack-size=2097152`）发行产物
 - `mcpp/android-arm64`：Android `aarch64-linux-musl` 侧车与核心库
-- `mcpp/ios-arm64`：iOS `arm64` Network Extension 静态核心库
+- `mcpp/ios-arm64`：iOS `arm64` Network Extension 动态核心库（`nexus-core-ios`，`kind = "shared"`，供打包为 `XCFramework`）
 - `mcpp/darwin-arm64`：macOS `aarch64-macos` 核心库与侧车
-- `mcpp/windows-x64`：Windows `x86_64-windows-msvc` 核心库与可执行文件
+- `mcpp/windows-x64`：Windows `x86_64-windows-msvc` 可执行文件（`nexus`，`kind = "bin"`）
 - `mcpp/host-consumer`：独立外部消费者嵌入校验入口（验证 `relay.host` 与 `TunHost`）
 
 ## 4. 常用构建、打包与测试命令
@@ -89,7 +89,7 @@ mcpp --offline --locked test -p tun-tests --target x86_64-linux-gnu --strict
 
 第三方源码描述符、归档 SHA-256 与补丁均集中维护于 `3rdparty/mcpp-index/`、`3rdparty/patches/` 与 `mcpp.lock`，跨平台源码配方通过 `xpm` 继承（`macosx = { ref = "linux" }`、`windows = { ref = "linux" }`）消除重复 URL/SHA-256 声明，并由 `mcpp --locked`、`mcpp xpkg parse --all-os` 与 `tests/mcpp_sidecar_isolation.py` 强制校验：
 
-- **BoringSSL `libcrypto`**、**`nghttp2`**、**`ngtcp2`**、**`nghttp3`**、**`BLAKE3`**、**`argon2`**、**`zlib`**、**`brotli`**、**`zstd`**、**`liburing`**、**`mimalloc`**、**`glaze-kdl`**、**`ngcpp/proxy`**、**`capy`** 与 **`corosio`** 全部经自有 `3rdparty/mcpp-index` 无前缀源码配方与单份精确补丁静态离线构建；各上游保留补丁清单与复验要求见[上游问题与补丁边界](../development/upstream-issues.md)。
+- **BoringSSL `libcrypto`**、**`nghttp2`**、**`ngtcp2`**、**`nghttp3`**、**`BLAKE3`**、**`argon2`**、**`beman-inplace-vector`**、**`zlib`**、**`brotli`**、**`zstd`**、**`liburing`**、**`mimalloc`**、**`glaze-kdl`**、**`ngcpp/proxy`**、**`capy`**、**`corosio`** 以及桌面端 **`slint-cpp-sdk`**（`1.19.1` 预构建 SDK）全部经自有 `3rdparty/mcpp-index` 无前缀配方与单份精确补丁离线构建；各上游保留补丁清单与复验要求见[上游问题与补丁边界](../development/upstream-issues.md)。
 - 第三方接口统一经 `3rdparty/modules/` 封装为无前缀命名模块导出，见[第三方模块封装](third-party-modules.md)。
 
 ## 6. 精简根清单与工作区成员隔离
@@ -101,7 +101,7 @@ mcpp --offline --locked test -p tun-tests --target x86_64-linux-gnu --strict
 | 根包 `nexus`（`src/app/tools/`） | CLI（`nexus`）、Thin C ABI（`include/nexus/core_c_api.h`）与 HTTP/UDS 控制面 |
 | 基础叶子包（`containers` / `functional` / `utility` / `encoding`） | 固定容量容器、SBO 函数包装、安全擦除与编解码 |
 | 核心子包（`platform` / `crypto` / `policy` / `net-core` / `dns` / `dns-shared` / `tun` / `protocols` / `relay-runtime` / `udp-runtime` / `udp-shared` / `app-config` / `app-provider`） | 平台抽象、密码原语、规则/NXMM 引擎、纯异步网络框架、多视图 DNS 与 FakeIP、用户态 TUN、协议状态机、转发调度与 L3 端点、KDL 配置与订阅/Workspace 转换 |
-| 常规测试包（`nexus-fixtures` / `deps-tests` / `protocol-tests` / `dns-tests` / `tls-tests` / `http2-tests` / `tun-tests` / `ss-udp-tests` / `fakeip-tests`） | 独立测试夹具二进制（`tests/fixtures/mcpp.toml`）、CPO/帧对齐/密码向量、协议编解码、DNS/FakeIP、TLS 1.3/1.2 与 OpenSSL/Go 互通、HTTP/2 预算、双栈 TUN 与 SS UDP |
-| 隔离故障注入图（`proxy-fault-tests` / `proxy-preload-tests` / `ss-udp-owner-fault-tests` / `uot-client-tests` / `chain-client-tests`） | 独立 feature 门控的启动异常回滚、会话抛异常、allocator 边界、`LD_PRELOAD` 系统调用故障、连接放弃析构顺序与 `--wrap` 链接期故障注入（`scripts/mcpp-link-faults.py`） |
+| 常规测试包（`nexus-fixtures` / `deps-tests` / `protocol-tests` / `dns-tests` / `dns-flight-copy` / `tls-tests` / `http2-tests` / `http2-client-tests` / `tun-tests` / `platform` / `wireguard-endpoint` / `udp-runtime` / `net-core-consumer` / `fakeip-tests` 等） | 独立测试夹具二进制（`tests/fixtures/mcpp.toml`）、CPO/帧对齐/密码向量、协议编解码与 Fuzz、DNS/FakeIP、TLS 1.3/1.2 与 OpenSSL/Go 互通、HTTP/2、双栈 TUN、WireGuard 端点及 Layer 2 独立消费者回归 |
+| 隔离故障注入图（`proxy-fault-tests` / `proxy-preload-tests` / `udp-faults` / `udp-owner-faults` / `wireguard-reverse-fault` / `uot-client-tests` / `chain-client-tests` / `tests/shims/*`） | 独立 feature 门控的启动异常回滚、会话抛异常、allocator 边界、`LD_PRELOAD` 系统调用故障、连接放弃析构顺序与 `--wrap` 链接期故障注入（`scripts/mcpp-link-faults.py`） |
 
 **测试图隔离纪律**：所有故障注入回调、`LD_PRELOAD` shim 与测试夹具单元均严格隔离在专用测试包或测试 feature 下，绝不编入生产构建图；网络测试驱动通过命令行参数、`NEXUS_TEST_BINARY` / `NEXUS_TEST_FIXTURE_DIR` 或 `MCPP_BIN_<NAME>` 显式接收匹配产物路径。增量模块重建由 `python3 tests/mcpp_module_incremental.py` 持续回归。

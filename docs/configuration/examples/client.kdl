@@ -4,7 +4,7 @@ schema-version 1
 role "client"
 
 inbounds {
-    tcp-forward "local" {
+    fixed-tcp "local" {
         listen host="127.0.0.1" port=18080
         target host="example.com" port=80
     }

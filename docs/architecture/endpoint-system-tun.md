@@ -1,12 +1,12 @@
 # 7 类顶层 `endpoints` 跨平台系统态 TUN（`system #true`）架构规范
 
-本文定义主配置顶层 7 类 `endpoints`（`wireguard`、`tailscale`、`openvpn-client`、`openvpn-server`、`openconnect`、`masque-client`、`masque-server`）在 Linux、macOS 与 Windows 上创建并接管操作系统原生 TUN 网卡（`system #true`）的统一抽象、防环回策略、热重载边界与实机验收清单。
+本文定义主配置顶层 7 类 `endpoints`（`wireguard`、`tailscale`、`openvpn-client`、`openvpn-server`、`openconnect`、`masque-client`、`masque-server`）在 Linux、macOS 与 Windows 上创建并接管操作系统原生 TUN 网卡（`system #true`）的统一抽象、防环回策略与热重载边界。
 
 ---
 
 ## 1. 全端点跨平台支持矩阵
 
-全部 7 类端点在支持对应构建特性的前提下（默认 `profile-sidecar` 默认仅包含客户端代理与 `wireguard` / `masque-cli` 用户态；完整开启全部 7 类及原生 `system #true` 需启用 `tailscale-outbound`、`openvpn`、`openconnect`、`masque-ip-server` 等特性）均支持用户态 L3 栈（`system #false`，默认）与系统态 OS TUN（`system #true`）：
+全部 7 类端点在支持对应构建特性的前提下（默认 `profile-sidecar` 继承 `profile-embedded` 的主流协议双端能力并启用 `wireguard-outbound` 与 `masque-ip-endpoint`；开启全部 7 类还需启用 `tailscale-outbound`、`openvpn`、`openconnect`、`masque-ip-server` 等特性）均支持用户态 L3 栈（`system #false`，默认）与系统态 OS TUN（`system #true`）：
 
 | Endpoint 类型 | Linux (`LinuxTun` + Netlink) | macOS (`DarwinTun` `utun`) | Windows (`WindowsTun` Wintun + IP Helper) | Android (`aarch64-linux-musl`) / iOS |
 | --- | --- | --- | --- | --- |
@@ -69,28 +69,13 @@ EndpointConfig ─▶ RoutePlan (地址/包含路由/排除路由)
 
 1. **运行时托管（`src/app/tools/`）**：
    - `EndpointSystemTunRuntime`（`cli.endpoint_system_tun`）统一托管客户端系统态端点（`wireguard`、`tailscale`、`openvpn-client`、`openconnect`）；
-   - `MasqueTunRuntime` 与 `MasqueIpServer` 升级至 `EndpointSystemTunDevice`，消除 Linux 独占限制；MASQUE 与 OpenVPN 出站拨号按解析候选顺序遍历全部端点（MASQUE 同时复用连接池）；
-   - `OpenVpnServerRuntime`（`openvpn-server system #true`）通过 `OpenVpnServerHost::send_ip_to_dest` 与租赁池按目的 IP O(1) 查找并跨三平台驱动系统 TUN；
-   - `Tailscale` 后台网络工作线程 `TunApplyWorker` 基于 `EndpointSystemTunDevice` 实现，移除 Linux `netlink`/`epoll` 硬绑定。
+   - `MasqueTunHost`（`src/app/tools/masque_tun.cppm`）与 `masque::ServerHost`（`src/app/tools/masque_ip_server.cppm`）升级至 `EndpointSystemTunDevice`，消除 Linux 独占限制；MASQUE 与 OpenVPN 出站拨号按解析候选顺序遍历全部端点（MASQUE 同时复用连接池）；
+   - `OpenVpnServerRuntime`（`openvpn-server system #true`）通过 `OpenVpnServerHost::send_ip_packet` 与租赁池按目的 IP O(1) 查找并跨三平台驱动系统 TUN；
+   - `Tailscale` 后台网络工作线程 `NetlinkWorker`（`src/protocols/vpn/tailscale/netlink_worker.cppm`）基于 `EndpointSystemTunDevice` 实现，移除 Linux `netlink`/`epoll` 硬绑定。
 2. **统一重载兼容性契约（`system_endpoints_reload_compatible`）**：
    - 配置中任何 `system #true` 端点（7 类任一）或 `masque-server` 发生新增、删除、重排、参数变更、下级 `detour` 链变更或相关密钥轮换（`system_endpoint_secrets_fingerprint`），热重载接口明确拒绝并返回 `409 restart_required`；
    - 纯 `system #false` 端点（含用户态 `openvpn-server`）维持安全热重载与双槽轮换能力。
 3. **控制面可观测性（`/v1/endpoints` 与 `/v1/health`）**：
    - 每一行独立反映其自身 `system`（`true`/`false`）、`interface_name`、运行态与独立健康状态（单个实例故障不影响同类型健康实例的指标报告）。
 
----
-
-## 5. 合入后 macOS / Windows 实机特权验证清单
-
-Core 单元测试已在无特权环境下完整覆盖规划、状态机与内存环回转发。代码合入且双端构建产物就绪后，需在真机管理员权限下逐项完成以下实机验证：
-
-- **Windows 11/10 (x64, Wintun + 管理员终端)**：
-  1. 确认同目录存在签名版 `wintun.dll`，分别以 `system #true` 启动 7 类端点；
-  2. 验证 `Get-NetAdapter` 可见对应适配器及正确 MTU/IPv4/IPv6 地址，`route print` 可见目标/排除路由且外层服务器 `/32` 绕行生效；
-  3. 触发 `openvpn-client` `PUSH_REPLY` / `openconnect` CSTP 路由下发与 `tailscale` Exit Node 切换，确认动态重配生效且业务连通无环回；
-  4. 分别执行正常 `Ctrl+C`/`nexus stop` 与强制终止恢复，确认 `route print` 中本实例路由与 Wintun 适配器完全消失、宿主默认网络无残留污染。
-- **macOS (arm64/x64, `sudo` CLI `utun` 场景)**：
-  1. 以特权运行独立 Core CLI 启动 7 类 `system #true` 端点，确认内核自动分配 `utunN` 且 `ifconfig utunN` 与配置 MTU/IP 一致；
-  2. 检查 `netstat -rn` 确认目标前缀、`redirect-gateway`（覆盖双半段 `/1` 路由）及外层对端排除主机路由准确；
-  3. 验证动态路由下发（OpenVPN/OpenConnect/Tailscale/MASQUE）后实测流量互通与 DNS 解析；
-  4. 验证安全退出与控制面 `409 restart_required` 契约后，`netstat -rn` 与 `ifconfig` 无残留 `utun` 路由条目。
+实机验收与回归核查见[验证体系与实机基线](../planning/validation.md)。

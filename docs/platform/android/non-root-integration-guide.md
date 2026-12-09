@@ -14,8 +14,8 @@ flowchart LR
         MON["DefaultNetworkMonitor<br/>(ConnectivityManager)"]
         DNSB["AndroidDnsBridge<br/>(DnsResolver API 29+)"]
         PROT["ProtectSocketServer<br/>(p.sock, SCM_RIGHTS)"]
-        OWN["ConnectionOwnerLookup<br/>(getConnectionOwnerUid)"]
-        CTRL["ControlClient<br/>(c.sock, NEXUS/1 & HTTP)"]
+        OWN["ConnectionOwnerResolver<br/>(getConnectionOwnerUid)"]
+        CTRL["NexusControlClient<br/>(c.sock, NEXUS/1 & HTTP)"]
     end
 
     subgraph NATIVE["独立原生子进程 (jniLibs/arm64-v8a/libnexus.so)"]
@@ -63,10 +63,9 @@ Android 免 Root 沙箱既没有 `/etc/resolv.conf`，又在 VPN 启动后面临
 | **Android 10+（API 29+，主力）** | `DnsResolver.getInstance().rawQuery(underlyingNetwork, wireBytes, flags, executor, cancelSignal, callback)` | **官方最优解**：直接收发原始 RFC 1035 wire 报文（完整支持 A/AAAA/HTTPS/SVCB/TXT/SRV），显式绑定到 **`underlyingNetwork`（非 VPN 物理网）** 天然防回环，自动继承 Captive Portal、企业内网搜索域、DNS64/NAT64，且支持 `CancellationSignal` 透传超时取消。 |
 | **Android 9 及以下（API ≤ 28，兼容）** | `underlyingNetwork.getAllByName(domain)` | 仅支持 A/AAAA，封装标准响应报文返回给内核。 |
 
-- **在 Nexus Sidecar 中的落地协议**：
-  - 在 `c.sock`（或独立轻量 `d.sock`）上定义一个简单长度前缀帧：`[4B req_id][4B timeout_ms][2B wire_len][wire_bytes]` → 回包 `[4B req_id][1B status][4B err_code][2B resp_len][resp_bytes]`；
-  - Nexus 的 `local` DNS transport 新增可选 `android-bridge-socket` 后端：仅当路由命中的是 `local` 解析器（例如 bootstrap 解析节点域名、Captive Portal 探测域名、企业内网后缀）时走此 UDS 桥，日常 DoH/DoT/DoQ/DoH3 仍由 Nexus 原生直连（走 `protect(fd)`），不经过 Kotlin 层。
-  - **额外补充 `LinkProperties` 推送**：Kotlin 侧在 `onLinkPropertiesChanged` 中把底层物理网的 `linkProperties.dnsServers` 与 `linkProperties.domains`（搜索域）同步推送给 Nexus，供 `local` 规则判断（如 `search-domain` 补全）和诊断展示。
+- **Kotlin 侧 DNS 桥接协议（`AndroidDnsBridge` / `d.sock`）**：
+  - `AndroidDnsBridge` 在私有 UDS `d.sock` 上实现长度前缀帧：`[4B req_id][4B timeout_ms][2B wire_len][wire_bytes]` → 回包 `[4B req_id][1B status][4B err_code][2B resp_len][resp_bytes]`，将查询透传至底层物理网 `DnsResolver.rawQuery`；日常加密上游（DoH/DoT/DoQ/DoH3）仍由 Nexus 原生直连（经 `protect(fd)`），不经过 Kotlin 层。
+  - **额外补充 `LinkProperties` 推送**：Kotlin 侧在 `onLinkPropertiesChanged` 中把底层物理网的 `linkProperties.dnsServers` 与 `linkProperties.domains`（搜索域）同步给运行时状态，供诊断展示与切网去重判断。
 
 ### 2.3 Android Private DNS（DoT / TCP 853）的现实边界与打磨
 这是 Android 免 Root VPN **最容易被用户误报为“漏 DNS / 分流失效”** 的系统机制：
@@ -146,7 +145,7 @@ Android 上按应用分流分两层，**能用第一层就不用第二层**：
      ```
      再通过 `packageManager.getPackagesForUid(uid)`（加内存缓存，监听 `ACTION_PACKAGE_ADDED/REMOVED` 刷新）映射为包名列表（注意同一个 `sharedUserId` 下一个 UID 可对应多个包名！）。
    - **Android 9 及以下（API ≤ 28）**：回退读取 `/proc/net/{tcp,tcp6,udp,udp6}`。
-   - **Nexus 零浪费优化**：延续 Nexus 既有 `RouteProgram::needs_source_` 与 `routing.find-process` 静态判定——**只有当前加载的路由规则包含 `android-package` / `uid` / 进程谓词，或显式启用 `routing.find-process #true` 时，Nexus 才查询连接归属**；未启用时查询路径完全短路零开销。
+   - **Nexus 零浪费优化**：延续 Nexus 既有 `RouteProgram::needs_source_` 与 `routing.find-process` 静态判定——**只有当前加载的路由规则包含 `package-name` / `package-name-regex` / `source-uid` / 进程谓词，或显式启用 `routing.find-process #true` 时，Nexus 才查询连接归属**；未启用时查询路径完全短路零开销。
 
 ---
 
@@ -156,7 +155,7 @@ Android 上按应用分流分两层，**能用第一层就不用第二层**：
 - 统一放在 `context.noBackupFilesDir`（如 `/data/user/0/<pkg>/no_backup/`）：
   - 不被 Android Auto Backup 误备份；
   - 受应用私有目录 `0700` 与 SELinux `app_data_file` 保护，其他 App 无法访问；
-  - 严格控制短文件名（`p.sock`、`c.sock`），确保总路径长度远小于 `sockaddr_un.sun_path` 的 **108 字节上限**（见 [socket_options.cppm](../../../src/base/platform/socket_options.cppm)）。
+  - 严格控制短文件名（`p.sock` `protect`、`c.sock` 控制、`d.sock` `AndroidDnsBridge`、`t.sock` `TunFdSocketServer` / `NEXUS_TUN_FD_SOCK`），确保总路径长度远小于 `sockaddr_un.sun_path` 的 **108 字节上限**（见 [socket_options.cppm](../../../src/base/platform/socket_options.cppm)）。
 - **严禁使用 Abstract Namespace（`@...`）**：避免同机其他 App 探测连接以及 Android 10+ SELinux 限制。
 - 每次启动前先删除残留旧 `.sock` 文件再 `bind()`。
 

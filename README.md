@@ -12,11 +12,11 @@ Nexus 严格分离**核心数据面**与**端侧交互外壳**，独立内核与
 
 - **单二进制、零数据库、低内存**：面向服务器、软路由、容器与高级 CLI 用户的独立代理核心，统一使用 KDL 2.0 主配置（`schema-version 1`）与无数据库崩溃安全状态存储。
 - **异步 I/O 与快速路径**：基于 [corosio](https://github.com/cppalliance/corosio) 与 [ngcpp/proxy](https://github.com/ngcpp/proxy)；Linux 启用 `io-uring` 构建时默认按 `NEXUS_IO_BACKEND=auto` 在启动期自动探测 `io_uring`，不可用时（如 Docker 默认 seccomp 或旧内核）无缝回退至 `epoll`，并支持 `splice(2)` 与 Linux kTLS 快速路径。
-- **协议与隧道矩阵**：Direct / Block、SOCKS5 / Mixed、HTTP CONNECT（H1/H2/H3）、NaiveProxy（H2/H3 + padding）、SSHv2 隧道、Shadowsocks 2022（TCP / 原生 UDP / UoT v2 + `ssmapi`）、VLESS（TLS / REALITY / Vision / WS / HTTPUpgrade / gRPC / XHTTP / XUDP / `packetaddr`）、Trojan、AnyTLS、Hysteria 2、TUIC v5、MASQUE（`CONNECT-UDP` / `CONNECT-IP`）、WireGuard / WARP（含 `on-demand`）、Tailscale（+ 独立 DERP 中继）、Snell（出站 v4/v6、入站 v5/v6）、ShadowTLS v3、OpenVPN、OpenConnect、反向穿透、`bridge` 与外接 Tor 桥接；自研 TLS 浏览器指纹默认启用后量子 `X25519MLKEM768` 并支持带有效期校验的叶证书 / SPKI SHA-256 pin-only 验签；多路复用仅支持现代 `smux-v2` / `h2mux`（已彻底移除过时的 VMess、SOCKS4/4a、`smux-v1` 与经典 SS AEAD）。
+- **协议与隧道矩阵**：Direct / Block、SOCKS5 / Mixed、HTTP CONNECT（H1/H2/H3）、NaiveProxy（H2/H3 + padding）、SSHv2 隧道、Shadowsocks 2022（TCP / 原生 UDP / UoT v2 + `ssmapi`）、VLESS（TLS / REALITY + `ML-DSA-65` / VLESS Encryption `mlkem768x25519plus` / Vision / WS / HTTPUpgrade / gRPC / XHTTP / XUDP / `packetaddr`）、Trojan、AnyTLS、Hysteria 2、TUIC v5、正交 `FinalMask`（TCP/UDP 流量遮罩，接入 VLESS/Trojan/AnyTLS/TUIC）、MASQUE（`CONNECT-UDP` / `CONNECT-IP`）、WireGuard / WARP（含 `on-demand`）、Tailscale（多 Home DERP 抖动抑制 + 独立 DERP 中继）、Snell（出站 v4/v6、入站 v5/v6）、ShadowTLS v3、OpenVPN、OpenConnect、反向穿透、`bridge` 与外接 Tor 桥接；自研 TLS 浏览器指纹默认启用后量子 `X25519MLKEM768` 并支持带有效期校验的叶证书 / SPKI SHA-256 pin-only 验签；多路复用仅支持现代 `smux-v2` / `h2mux`（已彻底移除过时的 VMess、SOCKS4/4a、`smux-v1` 与经典 SS AEAD）。
 - **DNS、规则与热重载**：UDP/TCP/DoT/DoH/DoQ/DoH3/`dhcp`/`mdns`、并发双栈 A/AAAA 解析、FakeIP（含 TUN FakeIP UDP 代理与未设 IPv6 池时的合成 AAAA `NOERROR/NODATA`）、乐观缓存与零 I/O `reverse-mapping`；KDL/BEVE/NXMM 规则集与 SRS 导入；非 TUN 1ms 路由/DNS 原子切换、统一 `ListenerReload` 换代与结构化 `restart_required` 重启边界。
 - **Linux 服务打包边界**：独立内核包（`nexus`）附带官方 `nexus.service` 与 `nexus@.service` systemd 单元模板（见 [Linux Systemd 部署指南](docs/operations/linux-service.md)）。
 
-> 本机压测基线（Linux x86-64，静态 `musl + mimalloc + io_uring`）：Direct 单流 **71.54 Gbps** / 多流 **99.67 Gbps**、排空常驻内存 **8.43 MiB RSS**；VLESS+TLS 1.3 单流 **28.39 Gbps** / 多流 **51.67 Gbps**，完整多 Worker 与长连接实机记录见 [内核性能基准记录](docs/operations/benchmarks.md)。
+> 本机压测基线（Linux x86-64，`workers 4` / `io_uring`，2026-12-09 `c8d193a`）：Direct 单流 **73.76 Gbps** / 多流 **124.24 Gbps**（排空匿名内存 **4.00 MiB RssAnon**）；VLESS+TLS 1.3 单流 **29.05 Gbps** / 多流 **51.56 Gbps**，完整含静态 `musl + mimalloc`、PQ VLESS 与 FinalMask 实机记录见 [内核性能基准记录](docs/operations/benchmarks.md)。
 
 ### 2. 原生多端客户端（Native Multi-Platform Clients）
 

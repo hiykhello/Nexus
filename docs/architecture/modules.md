@@ -1,6 +1,6 @@
 # C++ Modules 组织
 
-全仓采用无前缀 C++26 命名模块与领域命名空间（`containers`、`functional`、`utility`、`encoding`、`platform`、`crypto`、`tls`、`quic`、`dns`、`rules`、`proxy` 等），第三方模块封装直接导出同名模块与命名空间（`capy`、`corosio`、`glaze`、`boringssl`、`blake3`、`nghttp2`、`ngtcp2`、`nghttp3`）。全平台统一采用 Clang（`llvm@23.1.6`）+ C++26 + 静态 `libc++`。
+全仓采用无前缀 C++26 命名模块与领域命名空间（`containers`、`functional`、`utility`、`encoding`、`platform`、`crypto`、`tls`、`quic`、`dns`、`rules`、`relay` 等），第三方模块封装直接导出同名模块与命名空间（`capy`、`corosio`、`glaze`、`boringssl`、`blake3`、`nghttp2`、`ngtcp2`、`nghttp3`，以及由索引生成的 `proxy.v4`）。核心采用 Clang（`llvm@23.1.6`，macOS/iOS 固定 `llvm@23.1.3`）+ C++26 + 静态 `libc++`（Linux 桌面端对齐预编译 Slint SDK 使用 `libstdc++`）。
 
 ## 命名与无前缀约定
 
@@ -12,7 +12,7 @@
 
 | 包目录 / 模块组 | 职责 |
 | --- | --- |
-| `3rdparty/modules/`（`blake3`、`boringssl`、`capy`、`corosio`、`glaze`、`nghttp2`、`ngtcp2`、`nghttp3`） | 封装并导出各第三方库的所需 C++/C ABI 接口；`corosio` 支持 Linux `uring`/`epoll`、Darwin `kqueue` 与 Windows `iocp` |
+| `3rdparty/modules/`（`blake3`、`boringssl`、`capy`、`corosio`、`glaze`、`nghttp2`、`ngtcp2`、`nghttp3`）与索引生成的 `proxy.v4` | 封装并导出各第三方库的所需 C++/C ABI 接口；`corosio` 支持 Linux `uring`/`epoll`、Darwin `kqueue` 与 Windows `iocp` |
 | `src/base/containers/`（`containers.*`） | 固定容量 `inplace_vector`（含 `erase`/`erase_if`）、`byte_ring`、`ring_queue`、`swiss_group`、`flat_hash_map`（含 `FlatHashMap` / `FlatStringMap`）、`flat_hash_set`、`flat_id_map`、`lru_slab` 与 `cache_index` |
 | `src/base/functional/`（`functional`） | 基于 `proxy.v4` 的 `function_ref`、`move_only_function` 与 `copyable_function` |
 | `src/base/utility/`（`utility`） | `atomic_shared_ptr`、`scope_exit`、跨平台常量栅栏清零 `secure_zero` 与 `tls_fingerprint` |

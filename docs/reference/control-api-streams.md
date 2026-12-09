@@ -19,7 +19,7 @@
 
 ### `GET /v1/connections` 与 `GET /v1/connections/{id}`
 
-返回当前活动连接列表（最多 1024 条）或指定数字 ID 的单条连接详情。支持 `GET /v1/connections?stream=1&interval_ms=1000` SSE 实时流（`event: connections`）。
+返回当前活动连接分页列表（默认单页最多 `4096` 条，支持 `?cursor=<id>&limit=<n>` 分页，响应顶层含 `connections[]`、`total_active` 与可选 `next_cursor`）或指定数字 ID 的单条连接详情。支持 `GET /v1/connections?stream=1&interval_ms=1000` SSE 实时流（`event: connections`）。
 
 单条连接对象结构：
 
@@ -32,6 +32,10 @@
   "destination_port": 443,
   "upload_bytes": "2048",
   "download_bytes": "65536",
+  "direct_upload_bytes": "0",
+  "direct_download_bytes": "0",
+  "proxy_upload_bytes": "2048",
+  "proxy_download_bytes": "65536",
   "duration_ms": 4820,
   "can_close": true,
   "inbound": "mixed-in",
@@ -114,7 +118,7 @@
 ### 帧限制与心跳
 
 - 客户端上行帧必须设置 `MASK = 1`（RFC 6455 §5.1）。
-- 单帧最大入站载荷：**`64 KiB`**（超限返回 Close `1009`）；下行发送缓冲区上限：**`512 KiB`**。
+- 单帧最大入站载荷：**`256 KiB`**（超限返回 Close `1009`）；单连接下行发送缓冲区默认上限：**`16 MiB`**（可经 `control max-peer-out-bytes` 调整）。
 - 服务端每 `20s` 发送 WebSocket Ping，空闲超时 `60s`。
 
 ### JSON 消息协议
@@ -142,12 +146,16 @@
 | 指标名称 | 类型 | 标签 | 说明 |
 | --- | --- | --- | --- |
 | `nexus_control_generation` | `gauge` | 无 | 当前控制面配置/选择发布代次 |
-| `nexus_active_sessions` | `gauge` | `listener`, `port` | 各监听器当前活动会话数 |
-| `nexus_traffic_upload_bytes_total` | `counter` | `listener`, `port` | 各监听器累计上行有效载荷字节数 |
-| `nexus_traffic_download_bytes_total` | `counter` | `listener`, `port` | 各监听器累计下行有效载荷字节数 |
-| `nexus_outbound_group_members_up` | `gauge` | `group` | 各策略组当前状态为 `up` 的成员数量 |
-| `nexus_outbound_group_override` | `gauge` | `group` | 各策略组是否处于手动覆盖状态（`1` 或 `0`） |
-| `nexus_control_requests_total` | `counter` | `result` | 控制面请求计数（`result` 取 `authorized` / `unauthorized` / `expired`） |
+| `nexus_active_sessions` | `gauge` | `listener` | 各监听器（`"0"`、`"1"`、…、`"endpoint"`）当前活动会话数 |
+| `nexus_traffic_upload_bytes_total` | `counter` | `listener` | 各监听器累计上行有效载荷字节数 |
+| `nexus_traffic_download_bytes_total` | `counter` | `listener` | 各监听器累计下行有效载荷字节数 |
+| `nexus_traffic_direct_upload_bytes_total` | `counter` | `listener` | 各监听器直连路径累计上行字节数 |
+| `nexus_traffic_direct_download_bytes_total` | `counter` | `listener` | 各监听器直连路径累计下行字节数 |
+| `nexus_traffic_proxy_upload_bytes_total` | `counter` | `listener` | 各监听器代理路径累计上行字节数 |
+| `nexus_traffic_proxy_download_bytes_total` | `counter` | `listener` | 各监听器代理路径累计下行字节数 |
+| `nexus_outbound_group_members_up` | `gauge` | `group`, `mode` | 各策略组当前状态为 `up` 的成员数量 |
+| `nexus_outbound_group_override` | `gauge` | `group`, `mode` | 各策略组是否处于手动覆盖状态（`1` 或 `0`） |
+| `nexus_control_requests_total` | `counter` | `outcome` | 控制面请求计数（`outcome` 取 `authorized` / `unauthorized` / `expired`） |
 
 ```sh
 curl -sS http://127.0.0.1:9090/metrics \
@@ -178,5 +186,5 @@ Web 控制台为**显式启用**机制。仅当配置了 `dashboard-root` 时，
 - **默认关闭（省略 `dashboard-root`）**：仅配置 `http-listen` 而省略 `dashboard-root` 时，HTTP 控制面仅暴露 `/v1/*`（以及已启用的 `/metrics`、`/ssmapi/*`），**不会**隐式托管内置 Web 控制台；对 `/` 等非 API 路径返回常规 `404 Not Found` JSON（若启用了 `bearer-token-file` 且未携带有效令牌，先返回 `401 Unauthorized`）。
 - **内置嵌入式模式（`dashboard-root="embedded"`）**：显式设置 `dashboard-root="embedded"` 时，直接托管通过 C++26 `#embed` 编译进核心二进制的预压缩 gzip 静态资源（零运行时外部依赖）。若当前二进制未启用 `control-http` 特性（例如仅含 `control-http-json` 的精简客户端构建），启动阶段将 fail-closed 报错拒绝。
 - **自定义目录模式（`dashboard-root="/abs/path"`）**：将 `dashboard-root` 设为绝对目录路径时，从该目录托管静态资源；启动时校验可读性并禁止路径穿越、符号链接逃逸与点文件访问（未启用 `control-http` 特性时同样 fail-closed 拒绝）。
-- **只读与安全头**：仅允许 `GET` / `HEAD`（其余方法返回 `405 Method Not Allowed` + `Allow: GET, HEAD`）；无扩展名 SPA 路由回退至 `/index.html`。统一附带严格 `Content-Security-Policy`（`default-src 'self'; connect-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`。
+- **只读与安全头**：仅允许 `GET` / `HEAD`（其余方法返回 `405 Method Not Allowed` + `Allow: GET, HEAD`）；无扩展名 SPA 路由回退至 `/index.html`。统一附带严格 `Content-Security-Policy`（`default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`。
 - **压缩协商**：内置资源以 `Content-Encoding: gzip` 与 `Vary: Accept-Encoding` 返回；若客户端显式拒绝 gzip（例如 `Accept-Encoding: identity` 或 `gzip;q=0`），服务端返回 `406 Not Acceptable`。

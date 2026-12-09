@@ -3,55 +3,39 @@
 schema-version 1
 role "client"
 
-logging {
+log {
     level "info"
 }
 
+state {
+    directory "/var/lib/nexus"
+}
+
 dns {
-    resolver "bootstrap" type="udp" {
-        server host="192.0.2.53" port=53
-        outbound "direct"
+    servers {
+        udp "bootstrap" host="192.0.2.53" port=53 detour="direct"
+        udp "normal" host="192.0.2.54" port=53 detour="direct"
     }
-    resolver "normal" type="udp" {
-        server host="192.0.2.54" port=53
-        outbound "direct"
-    }
-    default-resolver "normal"
-    fake-ip {
-        ipv4-pool "198.18.0.0/16"
-        ipv6-pool "fd72:1234:5678::/112"
-        ttl-seconds 60
-        recovery "quarantine"
-        pool-full "servfail"
-    }
-    listener "local-dns" {
-        listen host="127.0.0.1" port=1053
-        mode "fake-ip"
-        resolver "normal"
-    }
+    default "normal"
+    final "normal"
+    fake-ip server="normal" ipv4-pool="198.18.0.0/16" ipv6-pool="fc00::/18" ttl-seconds=60
+    listen host="127.0.0.1" port=1053
 }
 
 inbounds {
     mixed "local" {
         listen host="127.0.0.1" port=7890
         authentication "none"
-        udp-associate #true
     }
 
     tun "system" {
-        device name="nexus0" mtu=1500
-        address "172.30.0.1/30"
-        address "fd71:1234:5678::1/126"
+        interface-name "nexus0"
+        mtu 1500
+        inet4-address "198.19.0.1/32"
+        inet6-address "fd00:19::1/128"
         auto-route #true
-        route-include "0.0.0.0/0"
-        route-include "::/0"
-        strict-bypass #true
-        sniff {
-            enabled #true
-            max-bytes 8192
-            timeout-ms 500
-            target-mode "metadata-only"
-        }
+        udp-mapping "address-port-dependent"
+        udp-filtering "address-port-dependent"
     }
 }
 
@@ -82,7 +66,8 @@ routing {
         blocked path="rules/blocked.kdl" format="kdl"
         private path="rules/private.kdl" format="kdl"
     }
-    rules {
+    rules sniff-timeout-ms=500 sniff-max-bytes=8192 {
+        - inbound "system" action="sniff"
         - rule-set "blocked" to="reject"
         - rule-set "private" to="direct"
     }

@@ -9,11 +9,11 @@
 | 应用装配与控制面 | 解析并校验 KDL 2.0 主配置，装配 client/server 运行时组件，管理启动、热重载、停止与本地 IPC / HTTP 控制面 |
 | 配置与规则集 | 经 `glaze-kdl` 解码 KDL 2.0 主配置与 KDL/BEVE/SRS/`NXMM` 规则集，输出强类型不可变配置与编译路由程序 |
 | 会话与公共转发 | 统一管理会话配额、双向流/数据报转发、半关闭、背压、超时、取消、条件化 `splice(2)` 与流量计数 |
-| 协议家族 | 共享无 I/O 编解码，分别实现入站接入与出站拨号适配（SOCKS5、HTTP、VLESS/REALITY/Vision、SS-2022、Trojan、AnyTLS、Hysteria 2、TUIC、MASQUE、WireGuard、Tailscale、Naive、SSH 等） |
+| 协议家族 | 共享无 I/O 编解码，分别实现入站接入与出站拨号适配（SOCKS5、HTTP、VLESS/REALITY+`ML-DSA-65`/VLESS Encryption/Vision、SS-2022、Trojan、AnyTLS、Hysteria 2、TUIC、FinalMask、MASQUE、WireGuard、Tailscale、OpenVPN、OpenConnect、Naive、Snell、ShadowTLS、SSH 等） |
 | 路由引擎 | 基于 `rules::RouteProgram` 按序求值目标/来源/进程/协议/嗅探与 DNS 元数据，选择出口或动作 |
 | DNS 与 FakeIP | 多视图解析、上游传输（`local`/UDP/TCP/DoT/DoH/DoQ/DoH3/mDNS/DHCP/resolved）、共享乐观缓存、反向域名映射与 FakeIP 分配池 |
 | 缓存与状态 | Core 侧无数据库持久化（原子快照、BEVE 与 FakeIP WAL）；客户端侧 SQLite 3 WAL 工作区与四支柱配置边界 |
-| 抽象接口 | 通过 `ngcpp/proxy`（`proxy.v4`）与命名 concept 表达窄组件能力契约，禁用自有虚接口继承 |
+| 抽象接口 | 通过 `ngcpp/proxy`（`proxy.v4`）、静态函数表（如 `UnifiedStreamSocket` 的 `LowerOps`）与命名 concept 表达窄组件能力契约，禁用自有虚接口继承 |
 | 运行时与传输 | 基于 Corosio/Capy 协程与多 worker 事件循环（Linux 默认 `io_uring -> epoll` 自动回退，macOS `kqueue`，Windows `iocp`） |
 | 平台与宿主 | 窄接口隔离 socket 选项、TUN 设备、策略路由、nftables、`systemd-resolved` 与跨平台保护通道 |
 | TUN 与 TCP/IP | 自研双栈 IPv4/IPv6 包层、用户态 TCP 状态机、UDP 映射桥接与 `TunHost` |

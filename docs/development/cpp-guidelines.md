@@ -8,7 +8,7 @@
 
 项目代码优先使用标准库命名模块 `import std;`。宏、平台 API 和需要以头文件接入的第三方库仍位于 global module fragment，模块声明后再导入 `std`；不把头文件单元当作命名模块替代品。
 
-统一使用 **Clang（`llvm@23.1.6`）+ 静态链接 `libc++` + C++26 Modules** 工具链能力，不为兼容旧工具链退回过时写法。项目不启用 `-freflection` / `<meta>`；配置与规则集的元数据映射统一采用显式静态表分发与 `hiykhello/glaze-kdl` 标准路径（`GLZ_REFLECTION26 = 0`）。
+核心采用 **Clang（`llvm@23.1.6`，macOS/iOS 固定 `llvm@23.1.3`）+ 静态链接 `libc++` + C++26 Modules**（Linux 桌面端对齐预编译 Slint SDK 使用 `libstdc++`），不为兼容旧工具链退回过时写法。项目不启用 `-freflection` / `<meta>`；配置与规则集的元数据映射统一采用显式静态表分发与 `hiykhello/glaze-kdl` 标准路径（`GLZ_REFLECTION26 = 0`）。
 
 基础词汇与高性能容器收拢在独立叶子包中：
 - `containers`（`src/base/containers/`）：`containers::inplace_vector`、`ring_queue`、`byte_ring`、`FlatHashMap` / `FlatStringMap`、`FlatHashSet`、`flat_id_map`、`lru_slab`、`cache_index`（访问器使用 C++23 显式对象参数 `this Self&` 与 `std::has_single_bit` 去重）
@@ -120,7 +120,7 @@ auto buffer_size(Sized auto const& value) -> std::size_t {
 
 ## 协程与 facade 边界
 
-异步操作使用 `capy::task<T>` 建模，并显式表达成功与失败：底层 Corosio 传输边界使用 `capy::results<...>`（携带 `std::error_code`），协议与运行时边界转换为子系统 `std::expected<T, Error>` 或显式状态结构。拨号、半关闭复位与全量流读写统一使用 `corosio::connect`、`corosio::socket_option::linger(true, 0)` 与 `capy::read` / `read_at_least` / `write`；将 `corosio::timeout` / `async_event::wait()` 与 `std::stop_source` 组合时优先使用零协程帧 `net::OperationToken`（`src/net/socket/operation_token.cppm`）；密码学单次操作热路径优先使用栈分配 BoringSSL 上下文（`EVP_AEAD_CTX_init`、`EVP_MD_CTX_init`、`HMAC_CTX_init`、`CBB_init_fixed`）。
+异步操作使用 `capy::task<T>` 建模，并显式表达成功与失败：底层 Corosio 传输边界使用 `capy::results<...>`（携带 `std::error_code`），协议与运行时边界转换为子系统 `std::expected<T, Error>` 或显式状态结构。拨号、半关闭复位与全量流读写统一使用 `corosio::connect`、`corosio::socket_option::linger(true, 0)` 与 `capy::read` / `write`；将 `corosio::timeout` / `async_event::wait()` 与 `std::stop_source` 组合时优先使用零协程帧 `net::OperationToken`（`src/net/socket/operation_token.cppm`）；密码学单次操作热路径优先使用栈分配 BoringSSL 上下文（`EVP_AEAD_CTX_init`、`EVP_MD_CTX_init`、`HMAC_CTX_init`、`CBB_init_fixed`）。
 
 任务取消与超时须明确区分，由调用场景决定是否记为业务错误。协程所有者在析构前须确保取消信号已传播且挂起任务已排空，避免悬垂借用。
 
@@ -128,7 +128,7 @@ auto buffer_size(Sized auto const& value) -> std::size_t {
 
 ## 构建与优化基线
 
-- **工具链**：Clang（`llvm@23.1.6`）+ 静态链接 `libc++` + C++26 Modules（`import std;`）。
+- **工具链**：Clang（`llvm@23.1.6`，macOS/iOS 固定 `llvm@23.1.3`）+ 静态链接 `libc++` + C++26 Modules（`import std;`；Linux 桌面端对齐预编译 Slint SDK 使用 `libstdc++`）。
 - **发布优化**：工作区默认发布档 `[profile.release]` 统一采用 `-Oz`（`opt = "z"`）+ `LTO`（`lto = true`）+ `strip = true`，发行构建配合两阶段 LLVM PGO（`scripts/build-core-pgo.sh` / `.ps1`）兼顾极致体积与热路径吞吐。
 - **Linux Profile**：Linux 旗舰全功能配置统一为单一 `profile-linux`（运行期支持 `io_uring -> epoll` 自动回退），跨端精简配置为 `profile-sidecar`、`profile-embedded` 与 `profile-client-only`。
 

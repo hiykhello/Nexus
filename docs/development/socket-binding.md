@@ -22,7 +22,7 @@ Linux 边界通过 `setsockopt`/`getsockopt` 执行绑定选项。设置或 bind
 
 ## 共享实现与成本
 
-`platform::SocketBinding` 是固定字段对象，52字节，合入现有 `TcpSocketOptions` 后该对象84字节。平台函数先设置接口、mark、reuse；TCP 准备再设置 no-port/keepalive、绑定源地址并执行原候选连接流程。空策略无新增 socket option 系统调用，不因只有 binding 而启用 keepalive。
+`platform::SocketBinding`（`src/base/platform/socket_options.cppm`）集中承载接口名/索引、`routing-mark`、双栈源地址、可选 `network_namespace`/`protect_path`、`udp_bind_port`、`auto_detect_interface`、`network_strategy`、`network_type` 与共享 `InterfaceSelection` 视图，并内嵌于 `TcpSocketOptions`。平台函数先设置接口、mark、reuse；TCP 准备再设置 no-port/keepalive、绑定源地址并执行原候选连接流程。空策略无新增 socket option 系统调用，不因只有 binding 而启用 keepalive。
 
 `net::UdpDialSockets` 直接持两个原 `UdpSocket`、借用稳定不可变 policy，无 heap owner 或虚分派。空策略使用原一个 dual-stack fd；只有配置了逐族源地址才按实际访问懒开两个 fd。对象48字节，较原单 `UdpSocket` 的8字节多40字节固定状态。固定轮转保持两族公平；peek/consume 保持同一 fd，raw receive 保持默认每个 SS 包一个 recvfrom。设置失败关闭这组 fd 并保留原系统错误，授权仍在原协议层完成。
 
@@ -34,7 +34,7 @@ Linux 边界通过 `setsockopt`/`getsockopt` 执行绑定选项。设置或 bind
 - **端到端网络驱动**：
   - `tests/socket_binding_network.py <nexus>` 在隔离 user/netns 中验证生产入站直连与各协议最低物理出站的真实 TCP/UDP 源地址、显式 direct 与 Trojan detour、单/双 worker、双族、空包、准备失败恢复及真实 `SO_MARK` 策略路由（111 项矩阵覆盖 SOCKS / native SS / SS-UoT / VLESS / Vision / HTTPUpgrade / Trojan / AnyTLS）。
   - `tests/udp_fragment_cli.py <nexus>` 在隔离 user/netns（MTU 1280 veth）中验证 8 类入站 × 单/双 worker × `udp-fragment #true/#false` 下的空包、1200B、2048B 实际分片/禁分片与新关联恢复。
-- **固定对象开销基线**：`SocketBinding` 52B、`TcpSocketOptions` 84B、`UdpDialSockets` 48B，无新增 owner、转发协程或逐包选项 syscall。
+- **轻量运行开销**：`UdpDialSockets` 保持 48B 固定布局，无新增 owner、转发协程或逐包选项 syscall，空绑定策略零额外 socket option 调用。
 
 ## 物理承载矩阵
 

@@ -153,4 +153,4 @@ TCP 被动握手接受 SYN 上 ECE/CWR 的各种组合，包括请求 ECN 的双
 
 routed TUN 在每个方向读到 EOF 后关闭对应写方向，保留另一个方向的数据。双向完成后最多等五秒让排队数据和 FIN 经对端确认。正常结束由 TCP 表按连接状态回收，超时或 I/O 失败时复位该流。
 
-Linux 的策略路由、nftables/NFQUEUE、mark、容器防火墙和 resolved 集成由[Linux 适配设计](../platform/linux/networking.md)细化，通用栈不直接持有这些系统对象。
+Linux 的策略路由、nftables、`fwmark` 与 `systemd-resolved` 集成由[Linux 适配设计](../platform/linux/networking.md)细化，通用栈不直接持有这些系统对象。

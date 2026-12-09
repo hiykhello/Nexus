@@ -3,16 +3,16 @@
 schema-version 1
 role "server"
 
-logging {
+log {
     level "info"
 }
 
 dns {
-    resolver "normal" type="udp" {
-        server host="192.0.2.54" port=53
-        outbound "direct"
+    servers {
+        udp "normal" host="192.0.2.54" port=53 detour="direct"
     }
-    default-resolver "normal"
+    default "normal"
+    final "normal"
 }
 
 inbounds {
@@ -29,22 +29,7 @@ inbounds {
 }
 
 outbounds {
-    direct "direct" {
-        destination-policy {
-            deny-cidr "0.0.0.0/8"
-            deny-cidr "10.0.0.0/8"
-            deny-cidr "127.0.0.0/8"
-            deny-cidr "169.254.0.0/16"
-            deny-cidr "172.16.0.0/12"
-            deny-cidr "192.168.0.0/16"
-            deny-cidr "224.0.0.0/4"
-            deny-cidr "::/128"
-            deny-cidr "::1/128"
-            deny-cidr "fc00::/7"
-            deny-cidr "fe80::/10"
-            deny-cidr "ff00::/8"
-        }
-    }
+    direct "direct"
     block "reject"
 }
 
@@ -53,6 +38,7 @@ routing {
         blocked path="rules/blocked.kdl" format="kdl"
     }
     rules {
+        - ip-is-private action="reject"
         - rule-set "blocked" to="reject"
     }
     final "direct"

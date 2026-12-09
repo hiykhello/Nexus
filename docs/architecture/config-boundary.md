@@ -7,7 +7,7 @@ Nexus separates user-portable proxy configuration from platform-specific host ru
 | Layer | Responsibility | Portability | Logical / Materialized Unit |
 |---|---|---|---|
 | **1. Nodes & Subscriptions** | Individual outbound proxy definitions and subscription metadata | 100% portable | SQLite `outbounds` / `subscriptions` (or standalone `nodes/<id>.kdl`), `secrets/<id>.secret` (`0600`) |
-| **2. Routing Presets** | Traffic matching rules, rule-set references, default outbound | 100% portable | SQLite `routing_schemes` / `rule_sets` (or standalone `routings/<id>.kdl`) |
+| **2. Routing Presets** | Traffic matching rules, rule-set references, default outbound | 100% portable | SQLite `routing_schemes` & `workspace_meta` (`rule_sets`) (or standalone `routings/<id>.kdl`) |
 | **3. DNS Presets** | Upstream DNS servers, DNS rules, FakeIP / cache policy | 100% portable | SQLite `workspace_meta` (`dns`) (or standalone `dns/<id>.kdl`) |
 | **4. Custom Profiles** | Complete hand-authored full KDL configurations | 100% portable | SQLite `raw_configs` (or read-only `custom/<id>.kdl`) |
 | **Host Layer** | Platform inbounds (`mixed`/`socks5`/`http`/`tun`), `state`, `control` (`socket` / `http-listen`), `log`, `workers`, `memory-watchdog`, `shutdown-grace-ms`, `sessions-per-listener`, `tcp-splice-pipes`, `ntp` | Host-specific | Ephemeral `runtime/` fragments or `runtime/host-override.kdl` |
@@ -117,10 +117,9 @@ When hiding to tray or backgrounding, clients execute `PRAGMA shrink_memory; PRA
 2. **`outbounds`** & **`outbound_payloads`** — leaf physical dialers (`protocol` or `custom_kdl`) with indexed metadata (`subscription_id`, `protocol`, `pinned`, `sort_order`) and vertical-split `payload_json` automatically pruned via `ON DELETE CASCADE`.
 3. **`groups`** — outbound policy groups (`selector`, `url-test`, `fallback`, `load-balance`) with static members, subscription regex filters, probe parameters, and `selected_target`.
 4. **`routing_schemes`** — named ordered rule tables (`as-is` / `ip-if-non-match` / `ip-on-demand`), orthogonal to Core's runtime `Rule | Global | Direct` mode.
-5. **`rule_sets`** — reusable local/remote rule-set assets referenced by routing schemes and DNS rules.
-6. **`raw_configs`** — complete hand-authored or subscription-provided raw KDL documents isolated under `Settings → Advanced`.
-7. **`workspace_meta`** — `(key TEXT PRIMARY KEY, value_json TEXT NOT NULL)` storing `schema_version = 2`, `active_config_mode`, `active_routing_scheme_id`, `dns`, `revision`, and `updated_at_ms`.
-8. **`node_telemetry`**, **`traffic_ledger`**, and **`host_kv`** — strictly host-local tables for latency measurements, hourly byte counters, and non-secret host settings; **NEVER** serialized into portable `workspace.json` or synced across devices.
+5. **`raw_configs`** — complete hand-authored or subscription-provided raw KDL documents isolated under `Settings → Advanced`.
+6. **`workspace_meta`** — `(key TEXT PRIMARY KEY, value_json TEXT NOT NULL)` storing `schema_version = 2`, `active_config_mode`, `active_routing_scheme_id`, `dns`, `rule_sets` (reusable local/remote rule-set assets referenced by routing schemes and DNS rules), `revision`, and `updated_at_ms`.
+7. **`node_telemetry`**, **`traffic_ledger`**, and **`host_kv`** — strictly host-local tables for latency measurements, hourly byte counters, and non-secret host settings (10 tables total across all three clients); **NEVER** serialized into portable `workspace.json` or synced across devices.
 
 ### 3.3 Credential Isolation Invariant
 - WebDAV passwords, E2EE sync passphrases, and local proxy passwords **MUST NEVER** be stored in SQLite (`host_kv` or any table) or in portable `workspace.json`.
@@ -198,4 +197,4 @@ nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port|ip:port>] [--so
 Supports direct UDP (hostname or IP `--target`) and RFC 1928 SOCKS5 `UDP ASSOCIATE` (`0x03`, which requires a numeric IP `--target` `<ip:port>` and rejects hostname `--target`s) with strict protocol verifiers for NTP (48B mode-3 -> mode-4), DNS (random TXID A query -> matching TXID, `QR=1`, `RCODE=0`, `ANCOUNT>0`), and STUN (RFC 5389 Binding Request -> `0x0101` + matching magic/TXID + mapped `ip:port`).
 
 ### 6.4 Workspace C API (`include/nexus/core_c_api.h`)
-- `nexus_core_compose_workspace`, `nexus_core_compose_raw_kdl_override`, `nexus_core_workspace_refresh_subscription`, `nexus_core_workspace_export_share`, `nexus_core_workspace_import_share`, `nexus_core_workspace_seal_sync`, and `nexus_core_workspace_open_sync` all follow the `-4` buffer-sizing convention (`0` success, `-2` structured error JSON, `-1` null args).
+- `nexus_core_compose_workspace`, `nexus_core_compose_raw_kdl_override`, `nexus_core_workspace_refresh_subscription`, `nexus_core_workspace_export_share`, `nexus_core_workspace_import_share`, `nexus_core_workspace_seal_sync`, `nexus_core_workspace_open_sync`, `nexus_core_workspace_seal_sync_v2`, and `nexus_core_workspace_open_sync_v2` (bundling/restoring managed secret files referenced by `custom_kdl` when `secrets_dir` is provided) all follow the `-4` buffer-sizing convention (`0` success, `-2` structured error JSON, `-1` null args).

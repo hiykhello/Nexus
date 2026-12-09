@@ -100,7 +100,7 @@ JSON 输出字段：
 - `os` / `arch`：目标操作系统与 CPU 架构（如 `"linux"` / `"x86_64"`）
 - `backend`：当前进程实际选定的异步 I/O 后端（由运行时探测决定，例如 Linux 下为 `"io_uring"` 或 `"epoll"`，macOS 为 `"kqueue"`，Windows 为 `"iocp"`）
 - `cpp_standard` / `cplusplus` / `compiler`：C++ 标准与编译器信息
-- `features`：已编译启用的特性开关字符串数组（例如 `control-http`、`metrics-openmetrics`、`dns-fakeip`、`vless`、`io-uring` 等）
+- `features`：已编译启用的特性开关字符串数组（例如 `control-http`、`dns-fakeip`、`vless`、`io-uring` 等）
 
 ---
 
@@ -152,17 +152,19 @@ nexus rule explain <config.kdl> <inbound> <tcp|udp|icmp> <host[:port]> [options.
 | `--expect-outbound=<tag>` | 断言最终命中的出站或策略组标签；不符时退出码为 `1`。 |
 | `--expect-action=<action>` | 断言命中的路由动作（`route`/`bypass`/`reject`/`hijack-dns` 等）。 |
 | `--expect-dns=<result>` | 断言 DNS 路由决策结果。 |
-| `dns-qtype=<TYPE>` | 同步推演 DNS 规则，支持符号名（`A`、`AAAA`、`HTTPS`、`SVCB`、`TXT`、`MX`、`NS`、`CNAME`、`SOA`、`PTR`、`SRV`、`CAA`）或数字类型。 |
-| `source=<ip[:port]>` / `source-ip=<ip>` / `source-port=<port>` | 指定模拟源端点元数据。 |
-| `resolved-ip=<ip>` / `ip=<ip>` | 模拟已完成 DNS 解析得到的目标 IP。 |
+| `dns-qtype=<TYPE>` | 同步推演 DNS 规则，支持符号名（`A`、`AAAA`、`HTTPS`、`SVCB`、`TXT`、`MX`、`NS`、`CNAME`、`SOA`、`PTR`、`SRV`、`ANY`）或数字类型（如 `257` 表示 `CAA`）。 |
+| `source-ip=<ip>` / `source-port=<port>` | 指定模拟源端点 IP 与端口元数据。 |
+| `resolved-ip=<ip>` | 模拟已完成 DNS 解析得到的目标 IP。 |
 | `auth-user=<name>` | 模拟入站已认证用户名。 |
-| `source-uid=<uid>` | 模拟本机回环调用方 UID。 |
-| `process-path=<abs-path>` / `process-name=<name>` | 模拟客户端进程可执行路径或文件名。 |
-| `source-interface=<ifname>` | 模拟入接口名称（如 `tun0`）。 |
+| `source-uid=<uid>` / `source-gid=<gid>` / `source-user=<name>` | 模拟本机回环调用方 UID、GID 或用户名。 |
+| `process-path=<abs-path>` / `process-name=<name>` / `package-name=<pkg>` | 模拟客户端进程可执行路径、文件名或 Android 应用包名。 |
+| `source-interface=<ifname>` / `default-interface-address=<ip>` | 模拟入接口名称（如 `tun0`）或默认出口地址。 |
+| `network-type=<type>` / `network-is-expensive=<bool>` / `network-is-constrained=<bool>` / `wifi-ssid=<ssid>` / `wifi-bssid=<mac>` | 模拟宿主网络类型、计费/受限标记与 Wi-Fi SSID/BSSID 元数据。 |
 | `dscp=<0..63>` | 模拟 IP DSCP 标记。 |
 | `source-mac=<xx:xx:xx:xx:xx:xx>` / `gateway-mac=<...>` | 模拟源 MAC 或默认网关 MAC。 |
-| `protocol=<tls|http|quic|bittorrent|...>` / `sniff-domain=<host>` | 模拟协议嗅探结果与嗅探域名。 |
-| `mode=<rule|global|direct>` | 覆盖当前推演使用的路由模式。 |
+| `protocol=<tls\|http\|quic\|bittorrent\|...>` / `sniffed-domain=<host\|->` / `client=<name>` / `tls-ech=<bool>` | 模拟协议嗅探结果、嗅探域名、客户端类型与 TLS ECH 标记。 |
+| `fakeip-domain=<host>` / `reverse-domain=<host>` | 模拟 FakeIP 权威反查域名或被动 DNS 反查域名。 |
+| `route-mode=<rule\|global\|direct>` | 覆盖当前推演使用的路由模式。 |
 
 示例：
 
@@ -296,7 +298,7 @@ nexus control <socket-path | pipe-name> [--server-uid <uid>] <subcommand> [args.
 | `events [after-id [instance]]` | 按游标读取最近 128 条控制面审计事件。 |
 | `diagnostics` | 返回鉴权放行/拒绝、请求超时与回包失败计数。 |
 | `log-level [global \| <domain> <level>]` | 查询当前各域日志级别与队列统计，或在线动态调整全局/单域日志级别。 |
-| `logs [-f \| --follow] [--level <lvl>] [--domain <dom>] [--search <text>] [--limit <1..2048>] [--since <seq>]` | 读取或实时跟踪常驻内存环形日志缓冲（`log-ring`）。 |
+| `logs [-f \| --follow] [--level <lvl>] [--domain <dom>] [--search <text>] [--limit <1..2048>] [--since <seq>]` | 读取或实时跟踪常驻内存环形日志缓冲（`log-ring`；POSIX CLI 支持上述选项及 `-f` 轮询，Windows CLI 透传原生线规参数 `since=`/`level=`/`domain=`/`search=`/`limit=`）。 |
 | `clear-cache [all \| dns \| rulesets \| fakeip]` | 清理运行中内存与持久化缓存。 |
 | `flush-fakeip` | 立即清空运行中的 FakeIP 映射表。 |
 | `dns-query <name> <qtype-num> [server]` | 通过运行中内核 DNS 引擎发起实时查询，返回查询 ID。 |
@@ -330,6 +332,8 @@ nexus state reset       --config <file.kdl> --target <fakeip | selectors> --conf
 ```sh
 nexus generate uuid
 nexus generate reality-keypair
+nexus generate mldsa65
+nexus generate vless-enc
 nexus generate wg-keypair
 nexus generate ss2022-key [16 | 32]
 nexus generate tls-selfsigned [--cn <common-name>] [--days <days>]
@@ -340,9 +344,11 @@ nexus generate ech-keypair [--public-name <hostname>]
 | --- | --- |
 | `uuid` | 随机 RFC 4122 UUIDv4（供 VLESS 使用）。 |
 | `reality-keypair` | X25519 私钥与公钥（Base64URL，供 VLESS REALITY 使用）。 |
+| `mldsa65`（别名 `mldsa65-keypair`） | REALITY 后量子 ML-DSA-65 `Seed` 与 `Verify`（Base64URL，对应 `mldsa65-seed-file` 与 `mldsa65-verify`）。 |
+| `vless-enc` | VLESS Encryption（`mlkem768x25519plus`）X25519 + ML-KEM-768 服务端 `decryption` 与客户端 `encryption` 密钥串。 |
 | `wg-keypair` | WireGuard Curve25519 私钥与公钥（标准 Base64）。 |
 | `ss2022-key [16\|32]` | Shadowsocks 2022 密钥（16 字节供 `2022-blake3-aes-128-gcm`；默认 32 字节供 `aes-256-gcm` / `chacha20-poly1305`）。 |
-| `tls-selfsigned` | 自签名 ECDSA/Ed25519 证书与私钥 PEM（默认 `--cn` 与 `--days` 由内置安全默认值提供；显式 `--days` 严格校验范围为 `1..36500`，非法输入返回退出码 `2`）。 |
+| `tls-selfsigned` | 自签名 ECDSA P-256 证书与私钥 PEM（默认 `--cn localhost`、`--days 365`；显式 `--days` 严格校验范围为 `1..36500`，非法输入返回退出码 `2`）。 |
 | `ech-keypair` | TLS Encrypted Client Hello（ECH）服务端 HPKE 私钥与客户端 ECHConfigList（Base64）。 |
 
 ---
@@ -427,7 +433,7 @@ nexus tools udp-probe --kind <ntp|dns|stun> [--target <host:port|ip:port>] [--so
 | `NEXUS_IO_BACKEND` | Linux（编译启用 `io-uring` 特性时） | 可选值：`auto`（默认）、`io_uring`（或 `uring`）、`epoll`。设为 `auto` 或未设置时，内核在启动阶段执行一次轻量内核探测（`io_uring_setup`）：内核支持且未被 seccomp 拦截时自动启用 `io_uring`；遇到 `ENOSYS`/`EPERM`/`EACCES`/`EINVAL`（如 Docker 默认 seccomp 配置或旧内核）时**无缝静默回退至 `epoll`**，无需切换二进制或重新编译。可通过 `nexus version --json` 中的 `backend` 字段确认实际生效值。 |
 | `NEXUS_NO_WORKER_AFFINITY` | Linux（TCP 多 worker 模式，以及单/多 worker QUIC 宿主） | 默认未设置（混合架构 CPU 自动启用 P-Core 优先亲和性调度；注意 `TuicHost` / `Hysteria2Host` 即使在 `workers 1` 下也会启动独立 worker 线程并调用亲和性绑定）。设为 `1` 或 `true` 时禁用 Linux 混合架构（Intel P-Core / ARM big.LITTLE）自动 worker 亲和性约束，保留操作系统默认调度策略。详见[并发与多线程架构](../architecture/concurrency.md#3-linux-混合架构-cpu-p-core-优先亲和性调度)。 |
 | `NEXUS_WORKER_PIN_STRICT` | Linux（TCP 多 worker 模式，以及单/多 worker QUIC 宿主） | 默认未设置（默认将 worker 线程掩码限定至全部可用 P-Core 与继承亲和性的交集，避免多实例单核冲突；`TuicHost` / `Hysteria2Host` 在 `workers 1` 下同样生效）。设为 `1` 时启用严格 1 对 1 单核绑定：按物理核首线程优先顺序（先全部物理核首线程、再 SMT 兄弟线程）结合进程 PID 加盐轮转分配核心；当 `NEXUS_NO_WORKER_AFFINITY` 生效、非异构拓扑或 `workers` 超出可用 P-Core 数时自动跳过。 |
-| `SSL_CERT_FILE` | 全局 TLS 客户端 | 指定自定义系统根证书 PEM 文件的**绝对路径**，供内置证书信任缓存加载。 |
+| `SSL_CERT_FILE` / `SSL_CERT_DIR` | 全局 TLS 客户端 | 指定自定义系统根证书 PEM 文件或证书目录（`SSL_CERT_DIR` 仅 Unix）的**绝对路径**，供内置证书信任缓存加载。 |
 | `HOME` | POSIX `nexus service --user` | 用于解析用户态服务单元安装路径（如 `~/.config/systemd/user` 或 `~/Library/LaunchAgents`）。 |
 | `NEXUS_TUN_FD_SOCK` | 平台集成（内部） | 供上层宿主（如移动端/沙箱桥接）向内核传递预创建 TUN 文件描述符的内部控制 socket 路径。 |
 | `<自定义变量名>` | `workspace seal-sync` / `open-sync` | 配合 `--passphrase-env <VAR>` 从环境变量读取同步加密口令，避免口令出现在进程命令行参数中。 |

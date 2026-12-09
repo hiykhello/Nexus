@@ -10,8 +10,8 @@
 
 Linux 发行版仅构建单一纯静态 `musl + mimalloc` 内核（零 glibc/liburing 动态库依赖），不再维护动态 glibc 内核或独立 epoll 变体：
 
-- **全量独立内核（`nexus`）**：启用 `--features io-uring --pgo`，启动期默认按 `NEXUS_IO_BACKEND=auto` 自动探测内核 `io_uring` 支持，在旧内核或受限容器 seccomp 下无缝回退至 `epoll`（亦可通过 `NEXUS_IO_BACKEND=epoll` 显式切换）。
-- **GUI 私有精简内核（`/usr/lib/nexus-desktop/nexus`）**：启用 `--features io-uring --client-only --pgo`，体积约 11–12 MiB，仅供 `nexus-desktop` 作为用户态子进程托管。
+- **全量独立内核（`nexus`）**：由 `scripts/build-core-pgo.sh --target linux-musl` 构建（默认开启 `io-uring` 与 2-stage LLVM PGO，可用 `--no-io-uring` / `--no-pgo` 关闭），启动期默认按 `NEXUS_IO_BACKEND=auto` 自动探测内核 `io_uring` 支持，在旧内核或受限容器 seccomp 下无缝回退至 `epoll`（亦可通过 `NEXUS_IO_BACKEND=epoll` 显式切换）。
+- **GUI 私有精简内核（`/usr/lib/nexus-desktop/nexus`）**：追加 `--client-only` 构建（同样默认含 `io-uring` + PGO），体积约 11–12 MiB，仅供 `nexus-desktop` 作为用户态子进程托管。
 - 全局链接固定校验的 `mimalloc 3.7.2`（`MI_MALLOC_OVERRIDE=1` + `MI_LIBC_MUSL=1`）并将 `musl` 默认线程栈提升至 `2 MiB`（`GNU_STACK` `RW` 不可执行 + Full RELRO）。
 
 ```bash

@@ -86,7 +86,7 @@
 | `http` | HTTP/1.1 / H2 / H3 | 明文 H1 或启用 `tls` 升级现代 H2/H3（含 `connect-udp`），Basic 认证与 16 KiB 头上限 | 基础图 / `naive` |
 | `fixed-tcp` | 固定目的 TCP | `listen`（TCP 或 Unix Socket `unix-path="/..."` / `"@abstract"`）、`target` | 基础图 |
 | `fixed-udp` | 固定目的 UDP | `listen`、`target`、`udp-timeout-ms` | 基础图 |
-| `vless` | TCP + XUDP | 多用户 `users`、`tls` / `reality`（含 `mldsa65-seed-file`）、`decryption`（`mlkem768x25519plus` 后量子加密，支持无 TLS 独立或叠层）、`finalmask`（正交 TCP/UDP 遮罩）、`flow "xtls-rprx-vision"`、传输 `httpupgrade`/`ws`/`grpc`/`xhttp`、`multiplex`（`smux-v2`/`h2mux`） | `vless` / `grpc-vless` / `xhttp-vless` |
+| `vless` | TCP + XUDP | 多用户 `users`、`tls` / `reality`（含 `mldsa65-seed-file`）、`decryption`（`mlkem768x25519plus.<native\|xorpub\|random>.<N>s.<base64url-keys>`，支持无 TLS 或叠层，不可与 `vision`/`grpc`/`xhttp` 混用）、`finalmask`（TCP `fragment`/`header`）、`flow "xtls-rprx-vision"`、传输 `httpupgrade`/`ws`/`grpc`/`xhttp`、`multiplex`（`smux-v2`/`h2mux`） | `vless` / `grpc-vless` / `xhttp-vless` |
 | `shadowsocks` | TCP + 原生 UDP + UoT v2 | 仅 SS-2022（`2022-blake3-{aes-128-gcm,aes-256-gcm,chacha20-poly1305}`）、多用户 EIH、`udp-over-tcp "v2"`、`multiplex` | `ss2022` |
 | `trojan` | TCP + 流内 UDP | 密码认证、`tls`、传输 `ws`/`httpupgrade`/`grpc`、`fallback`/`masquerade` | `trojan` |
 | `anytls` | TCP + 子流复用 | 密码认证、`tls`、支持叠加 `ws`/`httpupgrade`/`grpc` | `anytls` |
@@ -95,7 +95,7 @@
 | `masque` | HTTP/3 `CONNECT-UDP` | `authority`、`authentication { bearer-file ... }`、`allow`（L3 `CONNECT-IP` 服务端已统一至顶层 `endpoints { masque-server }`） | `masque-cli` |
 | `naive` | H2 / H3 `CONNECT` + `CONNECT-UDP` | Basic 认证、`tls`、双向 `padding` 抗流量分析填充 | `naive` |
 | `shadowtls` | ShadowTLS v3 TCP | 外层伪装 TLS 握手（`handshake` cover 服务）+ 内层载荷透传 | `shadowtls-proxy` |
-| `tuic` | TUIC v5 QUIC | UUID + 密码认证、原生数据报或流式 UDP、`congestion-control` | `tuic` |
+| `tuic` | TUIC v5 QUIC | UUID + 密码认证、原生数据报或流式 UDP、`congestion-control`、`finalmask`（UDP 遮罩） | `tuic` |
 | `redirect` | Linux 透明 TCP | 基于 `SO_ORIGINAL_DST` 获取原始目的地址 | 基础图（Linux） |
 | `tproxy` | Linux 透明 TCP + UDP | `IP_TRANSPARENT`，`udp #true` 开启透明 UDP（支持源/网关 MAC 与 DSCP 识别） | 基础图 / `tproxy-udp` |
 | `tun` | 用户态 L4 Routed TUN | 详见 [§8 `tun` 虚拟网卡与透明路由](#8-tun-虚拟网卡与透明路由) | `tun-inbound` |
@@ -115,12 +115,12 @@
 | --- | --- | --- | --- |
 | `direct` | 原生 TCP/UDP 直连 | `network strategy="require\|prefer\|fallback\|hybrid"`、绑定/mark/`netns`/`protect-path` | 基础图 |
 | `block` | 终止连接（黑洞/拒绝） | 无必填字段，可直接写 `block` | 基础图 |
-| `vless` | TCP + UDP（`xudp`/`packetaddr`/`fixed`） | `server`、`uuid-file`、`tls`/`reality`（含 `mldsa65-verify`）、`encryption`（`mlkem768x25519plus` 1-RTT/0-RTT 后量子加密）、`finalmask`（TCP `fragment`/`header` + UDP `dtls`/`srtp`/`utp`/`wechat-video`/`wireguard`/`dns`/`salamander`/`noise`）、`flow "xtls-rprx-vision"`、uTLS `fingerprint`、`ech-config-file`/`ech-dns`、`tls-fragment`、传输 `ws`/`httpupgrade`/`grpc`/`xhttp`、`packet-encoding`、`multiplex` | `vless` / `grpc-vless` / `xhttp-vless` |
+| `vless` | TCP + UDP（`xudp`/`packetaddr`/`fixed`） | `server`、`uuid-file`、`tls`/`reality`（含 `mldsa65-verify`）、`encryption`（`mlkem768x25519plus.<native\|xorpub\|random>.<1rtt\|0rtt>.<base64url-keys>`，上限 65536B，`"none"` 关闭）、`finalmask`（TCP `fragment`/`header`）、`flow "xtls-rprx-vision"`、uTLS `fingerprint`、`ech-config-file`/`ech-dns`、`tls-fragment`、传输 `ws`/`httpupgrade`/`grpc`/`xhttp`、`packet-encoding`、`multiplex` | `vless` / `grpc-vless` / `xhttp-vless` |
 | `shadowsocks` | SS-2022 TCP + 原生 UDP / UoT v2 | `server`、`method`（`2022-blake3-{aes-128-gcm,aes-256-gcm,chacha20-poly1305}`）、`password-file`/`key-file`、`identity-key-file`（EIH）、`udp-over-tcp "v2"`、`udp-mode "native"`、`multiplex` | `ss2022` |
-| `trojan` | TLS TCP + 流内 UDP | `server`、`password-file`、`tls`、可选 `ws`/`httpupgrade`/`grpc` | `trojan` |
-| `anytls` | TLS 子流池复用 | `server`、`password-file`、`tls`、`max-sessions`、`min-idle`、`idle-timeout-ms`、`check-interval-ms` | `anytls` |
+| `trojan` | TLS TCP + 流内 UDP | `server`、`password-file`、`tls`、`finalmask`（TCP）、可选 `ws`/`httpupgrade`/`grpc` | `trojan` |
+| `anytls` | TLS 子流池复用 | `server`、`password-file`、`tls`、`finalmask`（TCP）、`max-sessions`（默认 `0` 不限）、`min-idle`（默认 `0`）、`idle-timeout-ms`、`check-interval-ms` | `anytls` |
 | `hysteria2` | QUIC TCP + UDP | `server`、`password-file`、`obfs "salamander"`、`up-mbps`/`down-mbps`、端口跳跃（`ports`/`hop-interval-ms`/`hop-interval-max-ms`）、`lazy-tcp-response`、`connection-reuse`、`quic` 窗口、`tls`（含 ECH） | `hy2-cli` |
-| `tuic` | TUIC v5 QUIC | `server`、`uuid-file`、`password-file`、`udp-over-stream`、`congestion-control`、`zero-rtt-handshake`、`heartbeat-ms`、`tls`（含 ECH） | `tuic` |
+| `tuic` | TUIC v5 QUIC | `server`、`uuid-file`、`password-file`、`udp-over-stream`、`congestion-control`、`zero-rtt-handshake`、`heartbeat-ms`、`tls`（含 ECH）、`finalmask`（UDP） | `tuic` |
 | `naive` | H2 / H3 `CONNECT` + 双向 padding | `server`、`username`/`password-file`、`protocol "h2"\|"h3"\|"both"`、`padding #true`、`extra-header`、`tls` | `naive` |
 | `snell` | Snell **v4 / v6** TCP + UDP | `server`、`version 4\|6`、`psk-file`、`user-file`/`userkey-file`；v4 支持 `obfs-mode`/`obfs "none"\|"http"\|"tls"` + `obfs-host` + `obfs-uri`（仅 HTTP）；v6 支持 `mode "default"\|"unshaped"\|"unsafe-raw"`（禁止 `obfs-*`）；`reuse`、`tcp-fast-open`、`multiplex` | `snell` |
 | `shadowtls` | ShadowTLS v3 TCP 承载 | `server`、`password-file`、`strict-tls13`、`tls`（常作为下层 `detour`） | `shadowtls-proxy` |
@@ -146,7 +146,10 @@
 ### 共享拨号、TLS 与多路复用（`multiplex`）
 
 - **链式拨号与拨号选项**：`detour "<tag>"`（加载期检测环）、`bind-interface`、`inet4-bind-address`、`inet6-bind-address`、`routing-mark`、`netns`、`protect-path`、`connect-timeout-ms`、`tcp-fast-open`、`multipath-tcp`、`tcp-keepalive`、`domain-resolver` / `bootstrap-resolver`。
-- **客户端 TLS**：`server-name`、`ca-file`、`verify #true`、`certificate-sha256`（端点别名 `peer-fingerprint`，支持无锚/自签叶证书的 pin-only 验证：匹配叶证书或叶 SPKI SHA-256 且严格校验 `notBefore`/`notAfter` 有效期，明确拒绝过期、错钉或仅中间证书命中）、`alpn`、`fingerprint`（uTLS；配置 `chrome`/`edge`/`firefox`/`safari`/`ios`/`android`/`random` 且省略 `key-exchange` 时默认启用 `"x25519-mlkem768"`，显式 `key-exchange "x25519"` 可覆盖；HTTP CONNECT 与 Naive TLS 均尊重配置的 `key-exchange`）、`key-exchange`、`ech-config-file` / `ech-dns #true`（RFC 9849）、`tls-fragment`、客户端 mTLS（`client-cert-file` + `client-key-file`），以及 MASQUE 独立 SPKI 公钥固定 `remote-public-key`（PEM 或 Base64 SPKI，上限 16 KiB，恒定时间比对叶证书公钥并跳过 WebPKI CA 链，与 `ca-file`/`certificate-sha256`/ECH 互斥）。
+- **客户端 TLS**：`server-name`、`ca-file`、`verify #true`、`certificate-sha256`（端点别名 `peer-fingerprint`，支持无锚/自签叶证书的 pin-only 验证：匹配叶证书或叶 SPKI SHA-256 且严格校验 `notBefore`/`notAfter` 有效期，明确拒绝过期、错钉或仅中间证书命中）、`alpn`、`fingerprint`（uTLS；配置 `chrome`/`edge`/`firefox`/`safari`/`ios`/`android`/`random` 且省略 `key-exchange` 时默认启用 `"x25519-mlkem768"`，显式 `key-exchange "x25519"` 可覆盖；HTTP CONNECT 与 Naive TLS 均尊重配置的 `key-exchange`）、`key-exchange`、`ech-config-file` / `ech-dns #true`（RFC 9849）、`tls-fragment`（支持布尔值或子节点块 `{ enabled #bool; record-fragment #bool; min|min-bytes 1..16384; max|max-bytes 1..16384; fallback-delay-ms 0..30000; }`）、客户端 mTLS（`client-cert-file` + `client-key-file`），以及 MASQUE 独立 SPKI 公钥固定 `remote-public-key`（PEM 或 Base64 SPKI，上限 16 KiB，恒定时间比对叶证书公钥并跳过 WebPKI CA 链，与 `ca-file`/`certificate-sha256`/ECH 互斥）。
+- **正交 `finalmask` 流量遮罩块**（`vless` 入/出站、`trojan` 出站、`anytls` 出站支持 `tcp`；`tuic` 入/出站支持 `udp`）：
+  - `finalmask { tcp { fragment packets="tlshello"|"<range>" length="<range>" interval-ms="<range>" max-split=<n>; header type="http"|"raw" [host="..." path="..." role="client"|"server" | prefix-hex="..." recv-delimiter-hex="..." strip-bytes=<n>]; }; }`
+  - `finalmask { udp { header type="dtls"|"srtp"|"utp"|"wechat-video"|"wireguard"|"dns" [domain="..."]; salamander password="..."|password-file="..."; noise [reset-s="..."] { packet hex="..."|str="..."|rand="..." [byte-range="..."] [delay-ms="..."]; }; }; }`
 - **多路复用（`multiplex`）**：仅支持 **`smux`**（别名 `smux-v2`）与 **`h2mux`**（`max-connections`、`min-streams`、`padding`）。
 
 ### 4 种策略组（`selector` / `fallback` / `url-test` / `load-balance`）
@@ -212,7 +215,7 @@
 ### 核心配置项与规则动作
 
 - **默认、视图与监听**：`default "<server>"`（拨号默认解析器）、`final "<server>"`（规则兜底）、`view "<name>" final="<server>" { ... }`（最多 64 个）、`listen host="127.0.0.1" port=5353`。
-- **FakeIP（`dns-fakeip`）**：`fake-ip server="fakeip-pool" ipv4-pool="198.18.0.0/16" ipv6-pool="fc00::/18" ttl-seconds=60`（IPv4 前缀须在 `/16../30`，IPv6 须为 ULA `fc00::/7` 或 RFC 6666 `100::/64` 且前缀不长于 `/96`；接受 `AD`/`CD` 标志、下划线标签、`DO=1` 与入站 EDNS0 选项；省略 `ipv6-pool` 时对 `AAAA` 查询直接返回合成 `NOERROR/NODATA` 以防双栈客户端泄露或超时）。
+- **FakeIP（`dns-fakeip`）**：`fake-ip server="<upstream-server>" ipv4-pool="198.18.0.0/16" ipv6-pool="fc00::/18" ttl-seconds=60`（`server` 引用 `dns.servers` 中已声明的真实上游服务器，须配合 `listen` 启用；IPv4 前缀须在 `/16../30`，IPv6 须为 ULA `fc00::/7` 或 RFC 6666 `100::/64` 且前缀不长于 `/96`；接受 `AD`/`CD` 标志、下划线标签、`DO=1` 与入站 EDNS0 选项；省略 `ipv6-pool` 时对 `AAAA` 查询直接返回合成 `NOERROR/NODATA` 以防双栈客户端泄露或超时）。
 - **策略与缓存**：`strategy "prefer_ipv4"|"prefer_ipv6"|"ipv4_only"|"ipv6_only"`（双栈 `CoalescedDualResolver` 通过 `capy::when_all` 并发查询 `A`/`AAAA`）、`optimistic-cache-seconds`（`1..3600`）、`disable-cache #bool`、`edns #bool`（允许常见标准服务端 EDNS0 选项 `COOKIE=10`/`PADDING=12`/`EDE=15` 与 `DO=1` 并拒绝未知选项及错配 ECS；`hosts`/`mdns`/本地 `tailscale` 回显最小 OPT 记录；`hosts` 跳过合法带作用域的链路本地 IPv6 如 `fe80::1%lo0`；DoH 校验自动剥离 `Content-Type` 附加参数）、`cache-flush-interval-ms`（`1000..3600000`）、`reverse-mapping #bool`。（`independent-cache` 已彻底移除。）
 - **DNS 规则（`dns.rules`）**：支持 `route`（简写 `to="<server>"`）、`reject`、`predefined`、`route-options`（`client-subnet`/`rewrite-ttl`/`timeout-ms`）、`evaluate` + `match-response=#true`（`dns-response`）、`race` / `speculative` 竞速与 `mode="logical"` 复合逻辑；规则谓词额外支持 **`dns-server-address`** 与 **`dns-search-domain`**。
 
@@ -293,6 +296,7 @@ control socket="/run/nexus/control.sock" \
 | `selector-state-directory` | 持久化策略组手动选择的私有目录（原子写入 `selectors.state`）。 |
 | `http-listen` / `bearer-token-file` | HTTP/1.1 + SSE + WebSocket 控制面监听地址（非回环强制要求 `16..512` 字节 `bearer-token-file`）。详见 [HTTP 控制面参考](../reference/control-api.md)。 |
 | `metrics` / `dashboard-root` / `cors-allow-origin` | 开启 `/metrics`（`metrics-openmetrics`）；`dashboard-root` 默认关闭，设为 `"embedded"` 托管内置控制台或设为绝对目录路径；精确 Origin 白名单。 |
+| `max-connections-per-page` / `max-total-out-bytes` / `max-peer-out-bytes` | `/v1/connections` 分页上限（`1..4096`，默认 `4096`）、全局输出缓冲上限（`65536..256 MiB`）与单连接输出缓冲上限（`65536..16 MiB`）。 |
 
 ---
 
@@ -304,6 +308,7 @@ control socket="/run/nexus/control.sock" \
 
 ```kdl
 http-clients {
+    default "direct-h2"
     direct-h2 {
         outbound "direct"
         protocol "h2"             // "http/1.1" | "h2" | "h3" | "auto"
@@ -312,6 +317,8 @@ http-clients {
     }
 }
 ```
+
+其他可选字段：`domain-resolver`、`header`、`max-redirects`（`0..5`）、`max-response-bytes`（`<= 256 MiB`）、`fingerprint`、`key-exchange`、`record-size-limit`（`64..16385`），以及 HTTP/3 专属的 `max-udp-payload-size`（`1200..1500`）、`disable-path-mtu-discovery`、`ech-config-file`。
 
 ### 节点提供源（`proxy-providers`）
 
@@ -340,7 +347,7 @@ proxy-providers {
 ### 证书提供者（`certificate-providers`）与运维服务（`services`）
 
 - **`certificate-providers`**：声明 `tailscale "<tag>" endpoint="<ts-ep>"` 托管证书提供者，供服务端 TLS 的 `certificate-provider` 引用（详见 [endpoints.md](endpoints.md#3-配套-certificate-providers-与-vpn-dns)）。
-- **`services`**：`memory-watchdog`（`memory-budget`）、`ssmapi`（`ssmapi`）、`sni-demux`（`sni-demux`）、`acme`（`acme`）、`reverse-tunnel`（`reverse-tunnel`）、`bridge`（`bridge`）、`tor`（`tor`）、`derp-server`（`derp-server`）。
+- **`services`**：`memory-watchdog`（`memory-budget`）、`ssmapi`（`ssmapi`）、`sni-demux`（`sni-demux`）、`acme`（`acme`，支持 `key-type="p256"|"p384"` 启用 `ES256`/`ES384` 密钥与 CSR 轮换、`directory-url`、`email`、`challenge` `http-01|tls-alpn-01|dns-01`、`state-dir`、`http-listen-host`/`port`、`tls-alpn-listen-host`/`port`、`ca-file`、`dns01-*`、`eab-kid`/`eab-hmac-file`、`renew-before-seconds`、`check-interval-ms`）、`reverse-tunnel`（`reverse-tunnel`）、`bridge`（`bridge`）、`tor`（`tor`）、`derp-server`（`derp-server`）。
 
 ---
 
