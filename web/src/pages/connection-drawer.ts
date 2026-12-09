@@ -32,38 +32,59 @@ export const connectionDrawerStyles = css`
     transition: transform 170ms cubic-bezier(0.23, 1, 0.32, 1), opacity 150ms ease-out;
   }
   @starting-style { .drawer-scrim { opacity: 0; } .drawer-card { transform: translateX(24px); opacity: 0; } }
-  .drawer-meta {
-    display: grid; grid-template-columns: 1fr; gap: 12px;
-    border-radius: 12px; background: var(--tone); border: 1px solid var(--hairline);
-    padding: 14px 16px; font-size: 13px;
+  .trace-card {
+    border-radius: 12px; background: var(--tone); padding: 12px 14px;
+    display: flex; flex-direction: column;
   }
-  .kv { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .kv-label { font-size: 11.5px; color: var(--text-muted); font-weight: 600; }
-  .kv-val { color: var(--text); font-weight: 600; }
-  .conn-list { display: flex; flex-direction: column; gap: 8px; }
+  .trace-step {
+    position: relative; display: grid; grid-template-columns: 14px 56px minmax(0, 1fr);
+    gap: 8px; align-items: center; padding: 5px 0; font-size: 12px;
+  }
+  .trace-step:not(:last-child)::before {
+    content: ''; position: absolute; left: 5px; top: 16px; bottom: -10px;
+    width: 1.5px; background: var(--hairline-strong);
+  }
+  .trace-dot { width: 6px; height: 6px; border-radius: 50%; margin-left: 2.75px; background: var(--primary); }
+  .trace-dot.muted { background: var(--text-muted); }
+  .trace-dot.ok { background: var(--success); }
+  .trace-dot.err { background: var(--danger); }
+  .drawer-meta {
+    display: grid; grid-template-columns: 1fr; gap: 0;
+    border-radius: 12px; background: var(--tone);
+    padding: 4px 14px; font-size: 12.5px;
+  }
+  .kv {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    min-width: 0; padding: 8px 0; border-bottom: 1px solid var(--hairline);
+  }
+  .kv:last-child { border-bottom: none; }
+  .kv-label { font-size: 11.5px; color: var(--text-muted); font-weight: 600; flex-shrink: 0; }
+  .kv-val { color: var(--text); font-weight: 600; text-align: right; min-width: 0; }
+  .conn-list { display: flex; flex-direction: column; }
   .conn-row {
     display: flex; align-items: center; justify-content: space-between; gap: 14px;
-    padding: 12px 14px; border-radius: 12px; background: var(--tone);
-    border: 1px solid var(--hairline); cursor: pointer;
-    transition: background 140ms ease-out, border-color 140ms ease-out;
+    padding: 10px 18px; background: transparent;
+    border-bottom: 1px solid var(--hairline); cursor: pointer;
+    transition: background 120ms ease-out;
   }
+  .conn-row:last-child { border-bottom: none; }
   .conn-row.selected {
-    background: var(--primary-soft); border-color: var(--primary-border);
-    box-shadow: inset 3px 0 0 var(--primary);
+    background: var(--primary-soft);
+    box-shadow: inset 2.5px 0 0 var(--primary);
   }
-  .conn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+  .conn-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
   .conn-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
-  .conn-target { font-size: 13.5px; font-weight: 700; color: var(--text); min-width: 0; }
-  .conn-row.selected .conn-target { color: var(--primary-text); }
-  .conn-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); }
-  .proto-pill { background: var(--card); color: var(--text-secondary); }
+  .conn-target { font-size: 13px; font-weight: 650; color: var(--text); min-width: 0; }
+  .conn-row.selected .conn-target { color: var(--primary-text); font-weight: 700; }
+  .conn-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+  .proto-pill { background: var(--tone); color: var(--text-secondary); }
   .conn-side { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
-  .conn-traffic { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 152px; }
-  .conn-rates { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .traffic-bar { display: flex; height: 3px; width: 100%; border-radius: 999px; background: var(--inset); overflow: hidden; }
+  .conn-traffic { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; min-width: 146px; }
+  .conn-rates { display: inline-flex; align-items: center; gap: 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .traffic-bar { display: flex; height: 2.5px; width: 100%; border-radius: 999px; background: var(--inset); overflow: hidden; }
   .traffic-bar span { height: 100%; flex-shrink: 0; }
   @media (hover: hover) and (pointer: fine) {
-    .conn-row:hover:not(.selected) { background: var(--inset); border-color: var(--hairline-strong); }
+    .conn-row:hover:not(.selected) { background: var(--tone); }
   }
   @media (max-width: 780px) {
     .drawer-scrim { align-items: flex-end; }
@@ -234,19 +255,30 @@ export function renderConnectionDrawer(
         </div>
       </div>
 
-      <div class="drawer-meta">
-        <div class="kv">
+      <div class="trace-card" aria-label="Route trace">
+        <div class="trace-step">
+          <span class="trace-dot muted" aria-hidden="true"></span>
           <span class="kv-label">${t('connections.col.inbound')}</span>
-          <span class="kv-val">${d.inbound || '-'} · ${d.protocol.toUpperCase()}</span>
+          <span class="mono truncate">${d.inbound || '-'}</span>
         </div>
-        <div class="kv">
+        <div class="trace-step">
+          <span class="trace-dot" aria-hidden="true"></span>
+          <span class="kv-label">PROTO</span>
+          <span class="mono truncate">${d.protocol.toUpperCase()} · ${formatRouteMode(d.route_mode)}</span>
+        </div>
+        <div class="trace-step">
+          <span class="trace-dot" aria-hidden="true"></span>
+          <span class="kv-label">${t('connections.col.rule')}</span>
+          <span class="mono truncate" title=${d.route_rule || '-'}>${d.route_rule || '-'}</span>
+        </div>
+        <div class="trace-step">
+          <span class="trace-dot ${outTone}" aria-hidden="true"></span>
           <span class="kv-label">${t('connections.col.outbound')}</span>
-          <span class="kv-val truncate" title=${outboundLabel || '-'}>${outboundLabel || '-'}</span>
+          <span class="mono truncate" style="font-weight:700;color:var(--primary-text)" title=${outboundLabel || '-'}>${outboundLabel || '-'}</span>
         </div>
-        <div class="kv">
-          <span class="kv-label">${t('connections.detail.source')}</span>
-          <span class="kv-val mono truncate" title=${d.source || '-'}>${d.source || '-'}</span>
-        </div>
+      </div>
+
+      <div class="drawer-meta">
         <div class="kv">
           <span class="kv-label">${t('connections.col.target')}</span>
           <span class="kv-val mono truncate" title=${d.target || `:${d.destination_port}`}>
@@ -254,10 +286,8 @@ export function renderConnectionDrawer(
           </span>
         </div>
         <div class="kv">
-          <span class="kv-label">${t('connections.col.rule')}</span>
-          <span class="kv-val truncate" title=${d.route_rule || '-'}>
-            ${formatRouteMode(d.route_mode)} · <span class="mono">${d.route_rule || '-'}</span>
-          </span>
+          <span class="kv-label">${t('connections.detail.source')}</span>
+          <span class="kv-val mono truncate" title=${d.source || '-'}>${d.source || '-'}</span>
         </div>
         <div class="kv">
           <span class="kv-label">${t('connections.col.traffic')}</span>

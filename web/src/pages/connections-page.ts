@@ -388,7 +388,7 @@ export class NexusConnectionsPage extends LitElement {
           onDismiss: () => this.dismissDetail(true),
         })}
 
-        <section class="bento-panel">
+        <section class="bento-panel" style="padding:0;overflow:hidden">
           ${list.length === 0
             ? html`
                 <div class="empty-state">

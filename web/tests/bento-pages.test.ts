@@ -38,11 +38,12 @@ test('connection helpers resolve outbound tone and Bento drawer/KPI styles stay 
   assert.equal(sharedStyles.cssText.includes('border-radius: 18px'), false);
   assert.equal(sharedStyles.cssText.includes('border-radius: 999px'), false);
 
-  // Drawer uses 12px tonal inset metadata group, 12px hairline connection rows, and var(--down) blue download semantics.
+  // Drawer uses 12px tonal inset trace + metadata group, borderless hairline connection rows, and var(--down) blue download semantics.
+  assert.equal(connectionDrawerStyles.cssText.includes('.trace-card'), true);
   assert.equal(connectionDrawerStyles.cssText.includes('.drawer-meta'), true);
   assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 12px'), true);
   assert.equal(connectionDrawerStyles.cssText.includes('.conn-row'), true);
-  assert.equal(connectionDrawerStyles.cssText.includes('border: 1px solid var(--hairline)'), true);
+  assert.equal(connectionDrawerStyles.cssText.includes('border-bottom: 1px solid var(--hairline)'), true);
   assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 18px'), false);
   assert.equal(connectionDrawerStyles.cssText.includes('border-radius: 16px'), false);
   assert.equal(connectionDrawerStyles.cssText.includes('.rule-pill-track'), false);
@@ -61,7 +62,7 @@ test('connection helpers resolve outbound tone and Bento drawer/KPI styles stay 
   assert.equal(drawerSrc.includes('background:var(--primary)'), false);
 });
 
-test('logs page uses capsule severity pills (ERR/WRN/INF/DBG/TRC) and 10px border-first rows without left-edge bars', () => {
+test('logs page uses capsule severity pills (ERR/WRN/INF/DBG/TRC), borderless console rows with 2px left semantic accent bar, and ring-buffer footer', () => {
   assert.equal(formatLevelPill('error'), 'ERR');
   assert.equal(formatLevelPill('fatal'), 'ERR');
   assert.equal(formatLevelPill('warn'), 'WRN');
@@ -72,11 +73,10 @@ test('logs page uses capsule severity pills (ERR/WRN/INF/DBG/TRC) and 10px borde
   const logsSrc = readWebSrc('pages/logs-page.ts');
   assert.equal(logsSrc.includes('bento-bar'), true);
   assert.equal(logsSrc.includes('bento-panel'), true);
-  assert.equal(logsSrc.includes('border-radius: 10px'), true);
-  assert.equal(logsSrc.includes('border-radius: 9px'), true);
-  assert.equal(logsSrc.includes('border: 1px solid var(--hairline)'), true);
+  assert.equal(logsSrc.includes('border-bottom: 1px solid var(--hairline)'), true);
+  assert.equal(logsSrc.includes('border-left: 2px solid transparent'), true);
+  assert.equal(logsSrc.includes('.log-footer'), true);
   assert.equal(logsSrc.includes('formatLevelPill'), true);
-  assert.equal(logsSrc.includes('border-left'), false);
   assert.equal(logsSrc.includes("this.paused ? 'warn' : ''"), true);
   assert.equal(logsSrc.includes('log-copy'), true);
   assert.equal(logsSrc.includes('formatLogPlainLines([e])'), true);
@@ -88,8 +88,9 @@ test('rules, diagnostics, DNS query card, and auth modal follow concentric 16/12
   assert.equal(rulesSrc.includes('.rule-card'), true);
   assert.equal(rulesSrc.includes('border-radius: 12px'), true);
   assert.equal(rulesSrc.includes('border: 1px solid var(--hairline)'), true);
+  assert.equal(rulesSrc.includes('border-bottom: 1px solid var(--hairline)'), true);
   assert.equal(rulesSrc.includes('var(--primary-soft)'), true);
-  assert.equal(rulesSrc.includes('var(--primary-border)'), true);
+  assert.equal(rulesSrc.includes('inset 2.5px 0 0 var(--primary)'), true);
   assert.equal(rulesSrc.includes('color:var(--down)'), true);
   assert.equal(rulesSrc.includes('color:var(--primary)'), false);
   assert.equal(rulesSrc.includes('border-left'), false);

@@ -103,9 +103,29 @@ export const nodeCardStyles = css`
     color: var(--primary-text);
   }
   .node-delay {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-size: 12px;
     font-weight: 700;
     white-space: nowrap;
+  }
+  .sig-bars {
+    display: inline-flex;
+    align-items: flex-end;
+    gap: 1.5px;
+    height: 11px;
+  }
+  .sig-bars i {
+    display: block;
+    width: 2.5px;
+    border-radius: 1px;
+    background: var(--hairline-strong);
+    opacity: 0.4;
+  }
+  .sig-bars i.on {
+    background: currentColor;
+    opacity: 1;
   }
   button.probe-pill {
     padding: 4px 8px;
@@ -228,7 +248,17 @@ export function renderOutboundNodeCard(p: {
             : ''}
         </span>
         <div class="row nowrap" style="gap:6px">
-          <span class="node-delay lat-${tier} mono tabular">${delayText}</span>
+          <span class="node-delay lat-${tier} mono tabular">
+            ${!m.breaker_open && ms !== null && ms > 0
+              ? html`<span class="sig-bars" aria-hidden="true">
+                  <i class="on" style="height:3.5px"></i>
+                  <i class=${ms < 350 ? 'on' : ''} style="height:6px"></i>
+                  <i class=${ms < 180 ? 'on' : ''} style="height:8.5px"></i>
+                  <i class=${ms < 80 ? 'on' : ''} style="height:11px"></i>
+                </span>`
+              : ''}
+            ${delayText}
+          </span>
           <button
             type="button"
             class="probe-pill"

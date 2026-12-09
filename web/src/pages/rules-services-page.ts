@@ -27,27 +27,29 @@ export class NexusRulesServicesPage extends LitElement {
       .rule-list {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        border: 1px solid var(--hairline);
+        border-radius: 12px;
+        overflow: hidden;
       }
       .rule-card {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 12px;
-        padding: 11px 14px;
-        border-radius: 12px;
-        background: var(--tone);
-        border: 1px solid var(--hairline);
-        transition:
-          background 140ms ease-out,
-          border-color 140ms ease-out;
+        padding: 9px 14px;
+        background: transparent;
+        border-bottom: 1px solid var(--hairline);
+        transition: background 120ms ease-out;
+      }
+      .rule-card:last-child {
+        border-bottom: none;
       }
       .rule-card.clickable {
         cursor: pointer;
       }
       .rule-card.rule-hit {
         background: var(--primary-soft);
-        border-color: var(--primary-border);
+        box-shadow: inset 2.5px 0 0 var(--primary);
       }
       .rule-main {
         flex: 1;

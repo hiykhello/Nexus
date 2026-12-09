@@ -38,29 +38,38 @@ export class NexusLogsPage extends LitElement {
       .log-wrap { position: relative; }
       .log-box {
         max-height: 64dvh; min-height: 280px; overflow-y: auto; overscroll-behavior: contain;
-        display: flex; flex-direction: column; gap: 6px; padding: 2px;
+        display: flex; flex-direction: column;
       }
       .log-row {
-        display: grid; grid-template-columns: 54px 66px 48px 72px minmax(0, 1fr) auto; gap: 8px;
-        align-items: center; padding: 8px 12px; border-radius: 10px;
-        background: var(--tone); border: 1px solid var(--hairline); line-height: 1.45;
-        content-visibility: auto; contain-intrinsic-size: auto 38px;
-        transition: background 140ms ease-out, border-color 140ms ease-out;
+        display: grid; grid-template-columns: 50px 64px 44px 72px minmax(0, 1fr) auto; gap: 8px;
+        align-items: center; padding: 6px 14px;
+        border-bottom: 1px solid var(--hairline); border-left: 2px solid transparent;
+        line-height: 1.45; font-size: 12px;
+        content-visibility: auto; contain-intrinsic-size: auto 33px;
+        transition: background 120ms ease-out;
       }
-      .sev-pill { justify-content: center; min-width: 44px; padding: 3px 7px; letter-spacing: 0.03em; }
-      .log-domain {
-        font-size: 11px; font-weight: 600; color: var(--text-secondary);
-        background: var(--card); border: 1px solid var(--hairline); border-radius: 9px; padding: 2px 8px; text-align: center;
+      .log-row:last-child { border-bottom: none; }
+      .log-row.sev-err { border-left-color: var(--danger); background: var(--danger-soft); }
+      .log-row.sev-warn { border-left-color: var(--warn); background: var(--warn-soft); }
+      .log-row.sev-info { border-left-color: var(--primary); }
+      .sev-pill { justify-content: center; min-width: 40px; padding: 2px 6px; letter-spacing: 0.03em; }
+      .log-domain { font-size: 11px; font-weight: 700; color: var(--text-muted); }
+      .log-copy { padding: 3px 6px; border-radius: 6px; color: var(--text-muted); flex-shrink: 0; opacity: 0.35; }
+      .log-copy.ok { color: var(--success); opacity: 1; }
+      .log-footer {
+        display: flex; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 8px 14px; border-top: 1px solid var(--hairline);
+        background: var(--tone); font-size: 11.5px; color: var(--text-muted);
       }
-      .log-copy { padding: 4px 6px; border-radius: 8px; color: var(--text-muted); flex-shrink: 0; }
-      .log-copy.ok { color: var(--success); }
       .jump-pill { position: absolute; right: 12px; bottom: 12px; z-index: 5; transition: none; }
       @media (hover: hover) and (pointer: fine) {
-        .log-row:hover { background: var(--inset); border-color: var(--hairline-strong); }
+        .log-row:hover { background: var(--tone); }
+        .log-row:hover .log-copy { opacity: 1; }
         .log-row:hover .log-copy:not(.ok) { color: var(--text-secondary); }
       }
       .msg { color: var(--text); word-break: break-word; }
-      @media (max-width: 720px) { .log-row { grid-template-columns: 48px 46px minmax(0, 1fr) auto; } .hide-sm { display: none; } }
+      .log-row.sev-err .msg { color: var(--danger); }
+      @media (max-width: 720px) { .log-row { grid-template-columns: 46px 44px minmax(0, 1fr) auto; } .hide-sm { display: none; } }
     `,
   ];
 
@@ -423,7 +432,7 @@ export class NexusLogsPage extends LitElement {
           </div>
         </div>
 
-        <section class="bento-panel" style="padding:14px">
+        <section class="bento-panel" style="padding:0;overflow:hidden">
           <div class="log-wrap">
             <div
               class="log-box mono"
@@ -448,31 +457,37 @@ export class NexusLogsPage extends LitElement {
                 : repeat(
                     this.entries,
                     (e) => e.seq,
-                    (e) => html`
-                      <div class="log-row">
-                        <span class="muted tabular">#${e.seq}</span>
-                        <span class="muted hide-sm tabular">${formatTimestampNs(e.timestamp_ns)}</span>
-                        <span class="badge sev-pill ${levelBadgeClass(e.level)}" title=${e.level.toUpperCase()}>
-                          ${formatLevelPill(e.level)}
-                        </span>
-                        <span class="log-domain hide-sm truncate" title=${formatLogDomain(e.domain)}>
-                          ${formatLogDomain(e.domain)}
-                        </span>
-                        <span class="msg">${e.message}</span>
-                        <button
-                          type="button"
-                          class="ghost log-copy ${this.copiedTarget === e.seq ? 'ok' : ''}"
-                          aria-label=${this.copiedTarget === e.seq ? t('common.copied') : `${t('common.copy')} #${e.seq}`}
-                          title=${this.copiedTarget === e.seq ? t('common.copied') : t('common.copy')}
-                          @click=${() => void this.copyText(formatLogPlainLines([e]), e.seq)}
-                        >${this.copiedTarget === e.seq ? icons.check(13) : icons.copy()}</button>
-                      </div>
-                    `,
+                    (e) => {
+                      const l = e.level.toLowerCase();
+                      const sc = l === 'error' || l === 'fatal' ? 'sev-err' : l === 'warn' || l === 'warning' ? 'sev-warn' : l === 'info' ? 'sev-info' : '';
+                      const copied = this.copiedTarget === e.seq;
+                      return html`
+                        <div class="log-row ${sc}">
+                          <span class="muted tabular">#${e.seq}</span>
+                          <span class="muted hide-sm tabular">${formatTimestampNs(e.timestamp_ns)}</span>
+                          <span class="badge sev-pill ${levelBadgeClass(e.level)}" title=${e.level.toUpperCase()}>${formatLevelPill(e.level)}</span>
+                          <span class="log-domain hide-sm truncate" title=${formatLogDomain(e.domain)}>[${formatLogDomain(e.domain)}]</span>
+                          <span class="msg">${e.message}</span>
+                          <button type="button" class="ghost log-copy ${copied ? 'ok' : ''}"
+                            aria-label=${copied ? t('common.copied') : `${t('common.copy')} #${e.seq}`}
+                            title=${copied ? t('common.copied') : t('common.copy')}
+                            @click=${() => void this.copyText(formatLogPlainLines([e]), e.seq)}
+                          >${copied ? icons.check(13) : icons.copy()}</button>
+                        </div>
+                      `;
+                    },
                   )}
             </div>
             ${!this.autoScroll
               ? html`<button type="button" class="primary sm jump-pill" @click=${() => this.flushPendingAndScroll()}>${t('logs.jumpLatest')}${this.pendingCount > 0 ? ` (+${this.pendingCount})` : ''}</button>`
               : ''}
+          </div>
+          <div class="log-footer mono">
+            <span class="row" style="gap:6px">
+              <span class="dot" style="background:${this.paused ? 'var(--warn)' : 'var(--success)'}" aria-hidden="true"></span>
+              <span>${this.paused ? t('common.pause') : t('logs.autoscroll')}</span>
+            </span>
+            <span class="tabular">${this.entries.length + this.pendingCount} / ${MAX_ENTRIES}</span>
           </div>
         </section>
       </div>
